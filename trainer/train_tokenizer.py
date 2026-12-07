@@ -18,7 +18,7 @@ OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
 VIEW = "tokenizer_training_corpus_v1"
 VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.1-dev")
 EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "22682"))
-EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "6367475"))
+EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "6946012"))
 VOCAB_SIZE = int(os.getenv("CELM_VOCAB_SIZE", "32000"))
 MIN_FREQ = int(os.getenv("CELM_MIN_FREQUENCY", "2"))
 PAGE_SIZE = int(os.getenv("CELM_PAGE_SIZE", "1000"))
@@ -58,7 +58,7 @@ def fetch_rows() -> list[dict[str, Any]]:
     rows, offset = [], 0
     while True:
         result = (client.schema("celm").from_(VIEW)
-                  .select("text_content,content_hash").order("content_hash")
+                  .select("text_content,content_hash,char_count").order("content_hash")
                   .range(offset, offset+PAGE_SIZE-1).execute())
         page = result.data or []
         rows.extend(page)
@@ -69,7 +69,7 @@ def fetch_rows() -> list[dict[str, Any]]:
 
 def validate(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
     texts, hashes = [], []
-    empty = invalid = mismatch = 0
+    empty = invalid = mismatch = char_count_mismatch = 0
     chars = 0
     for row in rows:
         text = row.get("text_content")
@@ -78,19 +78,25 @@ def validate(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
             empty += 1; continue
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             invalid += 1; continue
+        actual_chars = len(text)
+        stored_chars = row.get("char_count")
+        if not isinstance(stored_chars, int) or stored_chars != actual_chars:
+            char_count_mismatch += 1
         if norm_hash(text) != digest:
             mismatch += 1; continue
-        texts.append(text); hashes.append(digest); chars += len(text)
+        texts.append(text); hashes.append(digest); chars += actual_chars
     duplicates = len(hashes)-len(set(hashes))
     report = {"record_count":len(rows), "usable_record_count":len(texts),
               "character_count":chars, "empty_record_count":empty,
               "invalid_hash_count":invalid, "hash_mismatch_count":mismatch,
+              "character_count_mismatch_count":char_count_mismatch,
               "duplicate_hash_count":duplicates, "expected_record_count":EXPECTED_RECORDS,
               "expected_character_count":EXPECTED_CHARS}
     problems = []
     if len(rows) != EXPECTED_RECORDS: problems.append(f"record count {len(rows)} != {EXPECTED_RECORDS}")
     if chars != EXPECTED_CHARS: problems.append(f"character count {chars} != {EXPECTED_CHARS}")
-    for key in ("empty_record_count","invalid_hash_count","hash_mismatch_count","duplicate_hash_count"):
+    for key in ("empty_record_count","invalid_hash_count","hash_mismatch_count",
+                "character_count_mismatch_count","duplicate_hash_count"):
         if report[key]: problems.append(f"{key}={report[key]}")
     if len(texts) != len(rows): problems.append("some rows failed validation")
     if problems: raise RuntimeError("Corpus integrity check failed: "+"; ".join(problems))
