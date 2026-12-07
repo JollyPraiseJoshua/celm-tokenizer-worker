@@ -21,7 +21,7 @@ def required(name: str) -> str:
     return value
 
 def normalized_hash(value: str) -> str:
-    normalized = unicodedata.normalize("NFC", re.sub(r"\\s+", " ", value.strip()))
+    normalized = unicodedata.normalize("NFC", re.sub(r"\s+", " ", value.strip()))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 def fetch_test_records():
