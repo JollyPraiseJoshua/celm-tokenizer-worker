@@ -41,14 +41,26 @@ def storage_url(path):
     return f"{BASE_URL}/storage/v1/{path}"
 
 def main():
-    if not ARTIFACT_ZIP.exists():
-        raise RuntimeError(f"Missing downloaded artifact: {ARTIFACT_ZIP}")
-    with zipfile.ZipFile(ARTIFACT_ZIP) as z:
-        raw_tokenizer = z.read("celm-tokenizer.json")
+    artifact_dir = Path("tokenizer-artifact")
+    if ARTIFACT_ZIP.exists():
+        with zipfile.ZipFile(ARTIFACT_ZIP) as z:
+            raw_tokenizer = z.read("celm-tokenizer.json")
+            vocab = json.loads(raw_tokenizer)["model"]["vocab"]
+            merges = json.loads(raw_tokenizer)["model"]["merges"]
+            report = json.loads(z.read("training-report.json"))
+            files = {name: z.read(name) for name in z.namelist() if not name.endswith("/")}
+    elif (artifact_dir / "celm-tokenizer.json").exists():
+        # gh run download extracts artifact files into the target directory.
+        raw_tokenizer = (artifact_dir / "celm-tokenizer.json").read_bytes()
         vocab = json.loads(raw_tokenizer)["model"]["vocab"]
         merges = json.loads(raw_tokenizer)["model"]["merges"]
-        report = json.loads(z.read("training-report.json"))
-        files = {name: z.read(name) for name in z.namelist()}
+        report = json.loads((artifact_dir / "training-report.json").read_bytes())
+        files = {p.name: p.read_bytes() for p in artifact_dir.iterdir() if p.is_file()}
+    else:
+        raise RuntimeError(
+            f"Missing tokenizer artifact files in {artifact_dir}; "
+            "expected celm-tokenizer.json and training-report.json."
+        )
 
     integrity = report["corpus_integrity"]
     metrics = report["tokenizer"]
