@@ -50,7 +50,7 @@ def base_vocab() -> dict[str, int]:
     return vocab
 
 def norm_hash(text: str) -> str:
-    normalized = unicodedata.normalize("NFC", re.sub(r"\\s+", " ", text.strip()))
+    normalized = unicodedata.normalize("NFC", re.sub(r"\s+", " ", text.strip()))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 def fetch_rows() -> list[dict[str, Any]]:
@@ -120,7 +120,7 @@ def train(texts: list[str]) -> tuple[Tokenizer, dict[str, Any]]:
         "CELM is an English-first language model.",
         "Byte-level BPE learns frequent adjacent token pairs.",
         "Punctuation, numbers 12345, and Unicode: café — naïve.",
-        "Q: What is a tokenizer?\\nA: It converts text into token IDs."
+        "Q: What is a tokenizer?\nA: It converts text into token IDs."
     ]
     checks = []
     for sample in samples:
@@ -159,7 +159,7 @@ def main() -> int:
         "notes":["Only the prepared training view is read.",
                  "Validation and held-out test records are not fetched.",
                  "Review artifacts before database persistence or language-model training."]}
-    (OUT/"training-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+    (OUT/"training-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False )+"\n",encoding="utf-8")
     print(json.dumps({"records":len(rows),"characters":corpus_report["character_count"],
                       "vocab_size":metrics["vocab_size"],"merge_count":merge_count},indent=2))
     return 0
