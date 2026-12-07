@@ -1,0 +1,62 @@
+name: Train CELM tokenizer
+
+on:
+  workflow_dispatch:
+    inputs:
+      vocab_size:
+        description: Target BPE vocabulary size
+        required: true
+        default: "32000"
+        type: string
+      min_frequency:
+        description: Minimum merge frequency
+        required: true
+        default: "2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-tokenizer-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Validate inputs
+        env:
+          VOCAB_SIZE: ${{ inputs.vocab_size }}
+          MIN_FREQUENCY: ${{ inputs.min_frequency }}
+        run: |
+          [[ "$VOCAB_SIZE" =~ ^[0-9]+$ ]]
+          [[ "$MIN_FREQUENCY" =~ ^[0-9]+$ ]]
+          (( VOCAB_SIZE >= 261 ))
+          (( MIN_FREQUENCY >= 1 ))
+      - name: Fetch approved corpus and train
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_TOKENIZER_VERSION: celm-byte-bpe-0.1-dev
+          CELM_EXPECTED_RECORDS: "22682"
+          CELM_EXPECTED_CHARACTERS: "6367475"
+          CELM_VOCAB_SIZE: ${{ inputs.vocab_size }}
+          CELM_MIN_FREQUENCY: ${{ inputs.min_frequency }}
+          CELM_PAGE_SIZE: "1000"
+        run: python trainer/train_tokenizer.py
+      - name: Upload tokenizer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-tokenizer-artifacts
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
