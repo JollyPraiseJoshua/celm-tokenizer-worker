@@ -2,6 +2,10 @@ name: Evaluate CELM tokenizer on held-out set
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/evaluate-tokenizer.yml'
+      - 'trainer/evaluate_tokenizer.py'
 
 permissions:
   actions: read
