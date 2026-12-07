@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Train CELM byte-level BPE from the approved Supabase view; perform no DB writes."""
+from __future__ import annotations
+import hashlib, json, os, re, sys, unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from supabase import create_client
+from tokenizers import AddedToken, Tokenizer
+from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+from tokenizers.models import BPE
+from tokenizers.pre_tokenizers import ByteLevel
+from tokenizers.trainers import BpeTrainer
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
+VIEW = "tokenizer_training_corpus_v1"
+VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.1-dev")
+EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "22682"))
+EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "6367475"))
+VOCAB_SIZE = int(os.getenv("CELM_VOCAB_SIZE", "32000"))
+MIN_FREQ = int(os.getenv("CELM_MIN_FREQUENCY", "2"))
+PAGE_SIZE = int(os.getenv("CELM_PAGE_SIZE", "1000"))
+SPECIAL = ["<|endoftext|>", "<|pad|>", "<|unk|>", "<|bos|>", "<|eos|>"]
+
+def env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+def byte_alphabet() -> dict[int, str]:
+    visible = (list(range(ord("!"), ord("~")+1)) +
+               list(range(ord("¡"), ord("¬")+1)) +
+               list(range(ord("®"), ord("ÿ")+1)))
+    codepoints = visible.copy()
+    extra = 0
+    for b in range(256):
+        if b not in visible:
+            visible.append(b); codepoints.append(256+extra); extra += 1
+    return {b: chr(cp) for b, cp in zip(visible, codepoints)}
+
+def base_vocab() -> dict[str, int]:
+    mapping = byte_alphabet()
+    vocab = {mapping[b]: b for b in range(256)}
+    vocab.update({token: 256+i for i, token in enumerate(SPECIAL)})
+    if len(vocab) != 261:
+        raise RuntimeError("Base vocabulary is not 261 tokens.")
+    return vocab
+
+def norm_hash(text: str) -> str:
+    normalized = unicodedata.normalize("NFC", re.sub(r"\\s+", " ", text.strip()))
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+def fetch_rows() -> list[dict[str, Any]]:
+    client = create_client(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"))
+    rows, offset = [], 0
+    while True:
+        result = (client.schema("celm").from_(VIEW)
+                  .select("text_content,content_hash").order("content_hash")
+                  .range(offset, offset+PAGE_SIZE-1).execute())
+        page = result.data or []
+        rows.extend(page)
+        print(f"Fetched {len(rows):,} rows", flush=True)
+        if len(page) < PAGE_SIZE: break
+        offset += PAGE_SIZE
+    return rows
+
+def validate(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
+    texts, hashes = [], []
+    empty = invalid = mismatch = 0
+    chars = 0
+    for row in rows:
+        text = row.get("text_content")
+        digest = row.get("content_hash")
+        if not isinstance(text, str) or not text.strip():
+            empty += 1; continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            invalid += 1; continue
+        if norm_hash(text) != digest:
+            mismatch += 1; continue
+        texts.append(text); hashes.append(digest); chars += len(text)
+    duplicates = len(hashes)-len(set(hashes))
+    report = {"record_count":len(rows), "usable_record_count":len(texts),
+              "character_count":chars, "empty_record_count":empty,
+              "invalid_hash_count":invalid, "hash_mismatch_count":mismatch,
+              "duplicate_hash_count":duplicates, "expected_record_count":EXPECTED_RECORDS,
+              "expected_character_count":EXPECTED_CHARS}
+    problems = []
+    if len(rows) != EXPECTED_RECORDS: problems.append(f"record count {len(rows)} != {EXPECTED_RECORDS}")
+    if chars != EXPECTED_CHARS: problems.append(f"character count {chars} != {EXPECTED_CHARS}")
+    for key in ("empty_record_count","invalid_hash_count","hash_mismatch_count","duplicate_hash_count"):
+        if report[key]: problems.append(f"{key}={report[key]}")
+    if len(texts) != len(rows): problems.append("some rows failed validation")
+    if problems: raise RuntimeError("Corpus integrity check failed: "+"; ".join(problems))
+    return texts, report
+
+def check_base_ids(tokenizer: Tokenizer) -> dict[str, int]:
+    vocab = tokenizer.get_vocab()
+    special_ids = {token:256+i for i,token in enumerate(SPECIAL)}
+    for token, expected in special_ids.items():
+        if vocab.get(token) != expected:
+            raise RuntimeError(f"Special token ID mismatch for {token}: {vocab.get(token)} != {expected}")
+    ids = [vocab.get(char) for char in byte_alphabet().values()]
+    if sorted(ids) != list(range(256)):
+        raise RuntimeError("Byte alphabet IDs are not exactly 0..255.")
+    return special_ids
+
+def train(texts: list[str]) -> tuple[Tokenizer, dict[str, Any]]:
+    tokenizer = Tokenizer(BPE(vocab=base_vocab(), merges=[], unk_token="<|unk|>"))
+    tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
+    tokenizer.decoder = ByteLevelDecoder()
+    trainer = BpeTrainer(vocab_size=VOCAB_SIZE, min_frequency=MIN_FREQ,
+        special_tokens=[AddedToken(t, special=True, normalized=False) for t in SPECIAL],
+        initial_alphabet=list(byte_alphabet().values()), show_progress=True)
+    tokenizer.train_from_iterator(texts, trainer=trainer, length=len(texts))
+    special_ids = check_base_ids(tokenizer)
+    samples = [
+        "CELM is an English-first language model.",
+        "Byte-level BPE learns frequent adjacent token pairs.",
+        "Punctuation, numbers 12345, and Unicode: café — naïve.",
+        "Q: What is a tokenizer?\\nA: It converts text into token IDs."
+    ]
+    checks = []
+    for sample in samples:
+        encoded = tokenizer.encode(sample)
+        decoded = tokenizer.decode(encoded.ids, skip_special_tokens=False)
+        checks.append({"input":sample,"decoded":decoded,
+                       "token_count":len(encoded.ids),"passed":decoded == sample})
+    if not all(x["passed"] for x in checks):
+        raise RuntimeError("Tokenizer encode/decode round-trip test failed.")
+    return tokenizer, {"vocab_size":len(tokenizer.get_vocab()),
+        "special_token_ids":special_ids,"round_trip_checks":checks,"round_trip_passed":True}
+
+def main() -> int:
+    if VOCAB_SIZE < 261 or MIN_FREQ < 1 or PAGE_SIZE < 1:
+        raise RuntimeError("Invalid vocabulary size, minimum frequency, or page size.")
+    print(f"Training {VERSION} from celm.{VIEW}")
+    rows = fetch_rows()
+    texts, corpus_report = validate(rows)
+    print("Corpus integrity checks passed.")
+    tokenizer, metrics = train(texts)
+    OUT.mkdir(parents=True, exist_ok=True)
+    tokenizer.save(str(OUT/"celm-tokenizer.json"))
+    tokenizer.model.save(str(OUT), "celm")
+    vocab_file, merges_file = OUT/"celm-vocab.json", OUT/"celm-merges.txt"
+    if not vocab_file.exists() or not merges_file.exists():
+        raise RuntimeError("Expected BPE vocab/merge artifacts were not exported.")
+    merge_count = sum(1 for line in merges_file.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.startswith("#"))
+    report = {"tokenizer_version":VERSION,"algorithm":"byte_level_bpe","language":"English",
+        "trained_at_utc":datetime.now(timezone.utc).isoformat(),
+        "source_view":f"celm.{VIEW}","corpus_integrity":corpus_report,
+        "tokenizer":{**metrics,"merge_count":merge_count,"configured_vocab_size":VOCAB_SIZE,
+                     "minimum_pair_frequency":MIN_FREQ,"base_byte_tokens":256,
+                     "special_tokens":SPECIAL},
+        "database_write_performed":False,"held_out_evaluation_set_used":False,
+        "notes":["Only the prepared training view is read.",
+                 "Validation and held-out test records are not fetched.",
+                 "Review artifacts before database persistence or language-model training."]}
+    (OUT/"training-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+    print(json.dumps({"records":len(rows),"characters":corpus_report["character_count"],
+                      "vocab_size":metrics["vocab_size"],"merge_count":merge_count},indent=2))
+    return 0
+
+if __name__ == "__main__":
+    try: raise SystemExit(main())
+    except Exception as exc:
+        print(f"TRAINING FAILED: {exc}",file=sys.stderr)
+        raise
