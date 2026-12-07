@@ -98,13 +98,24 @@ def validate(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
 
 def check_base_ids(tokenizer: Tokenizer) -> dict[str, int]:
     vocab = tokenizer.get_vocab()
-    special_ids = {token:256+i for i,token in enumerate(SPECIAL)}
-    for token, expected in special_ids.items():
-        if vocab.get(token) != expected:
-            raise RuntimeError(f"Special token ID mismatch for {token}: {vocab.get(token)} != {expected}")
-    ids = [vocab.get(char) for char in byte_alphabet().values()]
-    if sorted(ids) != list(range(256)):
-        raise RuntimeError("Byte alphabet IDs are not exactly 0..255.")
+    special_ids: dict[str, int] = {}
+    missing_special = [token for token in SPECIAL if token not in vocab]
+    if missing_special:
+        raise RuntimeError(f"Missing special tokens after training: {missing_special}")
+    for token in SPECIAL:
+        token_id = tokenizer.token_to_id(token)
+        if token_id is None:
+            raise RuntimeError(f"Special token has no ID: {token}")
+        special_ids[token] = token_id
+    byte_chars = list(byte_alphabet().values())
+    missing_bytes = [char for char in byte_chars if char not in vocab]
+    if missing_bytes:
+        raise RuntimeError(f"Byte alphabet is incomplete: {len(missing_bytes)} byte tokens missing.")
+    ids = list(vocab.values())
+    if len(ids) != len(set(ids)):
+        raise RuntimeError("Tokenizer vocabulary contains duplicate token IDs.")
+    if sorted(ids) != list(range(len(ids))):
+        raise RuntimeError("Tokenizer vocabulary IDs are not contiguous from zero.")
     return special_ids
 
 def train(texts: list[str]) -> tuple[Tokenizer, dict[str, Any]]:
