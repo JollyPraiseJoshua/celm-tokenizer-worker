@@ -1,0 +1,2 @@
+supabase==2.27.2
+tokenizers==0.22.1
