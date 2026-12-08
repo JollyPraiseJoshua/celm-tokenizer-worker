@@ -1,0 +1,58 @@
+name: Verify persisted CELM tokenizer
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/verify-persisted-tokenizer.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: celm-persisted-tokenizer-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Download persisted tokenizer from Supabase Storage
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from supabase import create_client
+
+          bucket = "celm-tokenizer-artifacts"
+          path = "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/celm-tokenizer.json"
+          client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+          data = client.storage.from_(bucket).download(path)
+          if not data or len(data) < 1000:
+              raise RuntimeError(f"Persisted tokenizer download looks invalid: {len(data) if data else 0} bytes")
+          target = Path("tokenizer-artifact/celm-tokenizer.json")
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_bytes(data)
+          print(f"Downloaded persisted tokenizer: {len(data)} bytes")
+          PY
+      - name: Evaluate persisted tokenizer on the 101 held-out records
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python trainer/evaluate_tokenizer.py
+      - name: Upload persisted-tokenizer evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-persisted-tokenizer-evaluation
+          path: evaluation-output/
+          if-no-files-found: warn
+          retention-days: 30
