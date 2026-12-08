@@ -16,7 +16,7 @@ A GitHub Actions worker for training CELM's first English byte-level BPE tokeniz
 - Tokenizer version: `celm-byte-bpe-0.1-dev`
 - Algorithm: byte-level BPE
 - Source: `celm.tokenizer_training_corpus_v1`
-- Expected corpus: 22,682 records and 6,367,475 characters
+- Expected corpus: 22,682 records and 6,946,012 characters
 - Initial vocabulary: 256 byte tokens + 5 reserved special tokens = 261
 - Existing database state: draft, 0 merges, 0 trained records
 
@@ -62,3 +62,22 @@ python trainer/train_tokenizer.py
 ## Important
 
 Tokenizer training learns subword merge rules. It does not train CELM to answer questions or reason. The held-out 101-record evaluation set is not fetched by this worker.
+
+## CELM language-model pilot (separate from tokenizer training)
+
+A small, CPU-only next-token prediction experiment is provided separately:
+
+- Script: `experiments/train_tiny_lm.py`
+- Workflow: `.github/workflows/train-tiny-lm.yml`
+- Dependencies: `requirements-lm.txt`
+- Uses the private persisted tokenizer artifact `celm-byte-bpe-0.1-dev`.
+- Reads only approved, quality-passed `train` and `validation` rows from the 25,000-record Q&A pilot dataset.
+- Defaults to 512 training records, 64 validation records, sequence length 128, and 2 epochs.
+- Deduplicates using stored content hashes within each split.
+- Never reads the held-out test split or the separate 101-record tokenizer evaluation set.
+- Writes a small model checkpoint and report as a 14-day GitHub Actions artifact.
+- Does not write model weights, training status, or any other data to Supabase.
+
+To run it, open **Actions → CELM tiny language-model pilot → Run workflow** and keep the default inputs for the first experiment. This is a pipeline smoke test, not a claim that CELM is already a capable assistant. Review the validation loss and training report before deciding whether to scale up.
+
+The tokenizer integrity evaluation and this language-model experiment measure different things: successful token encode/decode does not demonstrate language understanding.
