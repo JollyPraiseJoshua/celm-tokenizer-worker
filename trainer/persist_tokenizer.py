@@ -173,9 +173,11 @@ def main():
     # token_id; merge-upsert on token_id alone cannot reconcile mismatched IDs.
     # A dated archive of the original tables was created before this import.
     token_filter = urllib.parse.quote(VERSION, safe="")
-    request("DELETE", rest_url("tokenizer_tokens?tokenizer_version=eq." + token_filter),
-            headers={"Content-Profile": "celm"}, expected=(200, 204))
+    # Merge rows reference token rows through foreign keys, so remove the
+    # dependent merge rows first, then the referenced token rows.
     request("DELETE", rest_url("tokenizer_merges?tokenizer_version=eq." + token_filter),
+            headers={"Content-Profile": "celm"}, expected=(200, 204))
+    request("DELETE", rest_url("tokenizer_tokens?tokenizer_version=eq." + token_filter),
             headers={"Content-Profile": "celm"}, expected=(200, 204))
 
     # Insert the complete canonical trained vocabulary after clearing only this
