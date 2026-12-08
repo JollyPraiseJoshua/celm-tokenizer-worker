@@ -136,7 +136,7 @@ def main():
     # A dated archive of the original tables was created before this import.
     token_filter = urllib.parse.quote(VERSION, safe="")
     request("DELETE", rest_url("tokenizer_tokens?tokenizer_version=eq." + token_filter),
-            expected=(200, 204))
+            headers={"Accept-Profile": "celm"}, expected=(200, 204))
     request("DELETE", rest_url("tokenizer_merges?tokenizer_version=eq." + token_filter),
             headers={"Accept-Profile": "celm"}, expected=(200, 204))
 
