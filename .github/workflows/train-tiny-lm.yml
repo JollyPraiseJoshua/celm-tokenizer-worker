@@ -1,0 +1,66 @@
+name: CELM tiny language-model pilot
+on:
+  workflow_dispatch:
+    inputs:
+      train_records:
+        description: Number of approved training examples for the pilot
+        required: true
+        default: "512"
+        type: string
+      validation_records:
+        description: Number of approved validation examples for the pilot
+        required: true
+        default: "64"
+        type: string
+      epochs:
+        description: Small pilot epochs
+        required: true
+        default: "2"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: celm-tiny-lm-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Validate pilot inputs
+        env:
+          TRAIN_RECORDS: ${{ inputs.train_records }}
+          VALIDATION_RECORDS: ${{ inputs.validation_records }}
+          EPOCHS: ${{ inputs.epochs }}
+        run: |
+          [[ "$TRAIN_RECORDS" =~ ^[0-9]+$ ]]
+          [[ "$VALIDATION_RECORDS" =~ ^[0-9]+$ ]]
+          [[ "$EPOCHS" =~ ^[0-9]+$ ]]
+          (( TRAIN_RECORDS >= 32 && TRAIN_RECORDS <= 2048 ))
+          (( VALIDATION_RECORDS >= 16 && VALIDATION_RECORDS <= 256 ))
+          (( EPOCHS >= 1 && EPOCHS <= 3 ))
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Train isolated pilot
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_LM_TRAIN_LIMIT: ${{ inputs.train_records }}
+          CELM_LM_VALID_LIMIT: ${{ inputs.validation_records }}
+          CELM_LM_EPOCHS: ${{ inputs.epochs }}
+          CELM_LM_SEQUENCE_LENGTH: "128"
+        run: python experiments/train_tiny_lm.py
+      - name: Upload pilot model and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-tiny-lm-pilot
+          path: lm-output/
+          if-no-files-found: error
+          retention-days: 14
