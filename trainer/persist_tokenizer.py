@@ -40,6 +40,43 @@ def rest_url(path):
 def storage_url(path):
     return f"{BASE_URL}/storage/v1/{path}"
 
+def fetch_all_rows(table, version_filter, order_column, expected_count, page_size=1000):
+    """
+    Read a complete result set despite the Supabase/PostgREST maximum-row cap.
+    Use deterministic ordering and explicit offset pagination; fail closed if
+    the number of rows differs from the artifact's expected count.
+    """
+    rows = []
+    offset = 0
+    encoded_version = urllib.parse.quote(VERSION, safe="")
+    while True:
+        query = (
+            f"{table}?select={order_column}"
+            f"&tokenizer_version=eq.{encoded_version}"
+            f"&order={order_column}.asc&limit={page_size}&offset={offset}"
+        )
+        _, payload = request(
+            "GET", rest_url(query),
+            headers={"Accept-Profile": "celm"}, expected=(200,)
+        )
+        page = json.loads(payload)
+        if not isinstance(page, list):
+            raise RuntimeError(f"Unexpected verification response for {table}: expected a list.")
+        rows.extend(page)
+        if len(page) < page_size:
+            break
+        offset += len(page)
+        if offset > expected_count + page_size:
+            raise RuntimeError(f"Pagination safety stop for {table}: received too many rows.")
+    if len(rows) != expected_count:
+        raise RuntimeError(
+            f"{table} verification failed: expected {expected_count} rows, retrieved {len(rows)}."
+        )
+    values = [row[order_column] for row in rows]
+    if len(set(values)) != expected_count:
+        raise RuntimeError(f"{table} verification failed: duplicate {order_column} values.")
+    return rows
+
 def main():
     artifact_dir = Path("tokenizer-artifact")
     if ARTIFACT_ZIP.exists():
@@ -158,20 +195,14 @@ def main():
             "Prefer": "return=minimal"
         }, expected=(200, 201, 204))
 
-    # Verify exact row counts and key relationships before marking the version ready.
-    select_headers = {"Accept-Profile": "celm"}
-    _, token_payload = request("GET", rest_url(
-        "tokenizer_tokens?select=token_id&tokenizer_version=eq." + urllib.parse.quote(VERSION) + "&limit=25000"
-    ), headers=select_headers, expected=(200,))
-    saved_tokens = json.loads(token_payload)
-    if len(saved_tokens) != len(vocab) or len({r["token_id"] for r in saved_tokens}) != len(vocab):
-        raise RuntimeError(f"Token verification failed: found {len(saved_tokens)} rows.")
-    _, merge_payload = request("GET", rest_url(
-        "tokenizer_merges?select=merge_rank&tokenizer_version=eq." + urllib.parse.quote(VERSION) + "&limit=25000"
-    ), headers=select_headers, expected=(200,))
-    saved_merges = json.loads(merge_payload)
-    if len(saved_merges) != len(merges) or len({r["merge_rank"] for r in saved_merges}) != len(merges):
-        raise RuntimeError(f"Merge verification failed: found {len(saved_merges)} rows.")
+    # Verify every row using deterministic 1,000-row pages. Supabase/PostgREST
+    # may cap each response at 1,000 rows even when a larger limit is requested.
+    saved_tokens = fetch_all_rows(
+        "tokenizer_tokens", VERSION, "token_id", len(vocab)
+    )
+    saved_merges = fetch_all_rows(
+        "tokenizer_merges", VERSION, "merge_rank", len(merges)
+    )
 
     metadata = {
         "language": "English",
