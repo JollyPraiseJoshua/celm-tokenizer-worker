@@ -11,6 +11,7 @@ from pathlib import Path
 BASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 VERSION = "celm-byte-bpe-0.1-dev"
+# Verification reads use deterministic 1,000-row pagination below.
 ARTIFACT_ZIP = Path("tokenizer-artifact/celm-tokenizer-artifacts.zip")
 RUN_REPORT_EXPECTED_RECORDS = 22682
 RUN_REPORT_EXPECTED_CHARS = 6946012
