@@ -1,0 +1,43 @@
+{
+  "project": "CELM",
+  "artifact_type": "verified_tokenizer_release_manifest",
+  "tokenizer_version": "celm-byte-bpe-0.1-dev",
+  "status": "persisted_and_held_out_verified",
+  "verified_at_utc": "2026-12-08T18:11:15.217626+00:00",
+  "repository": "JollyPraiseJoshua/celm-tokenizer-worker",
+  "source_commit": "a58f88ff04a41c1adfe40eefefe5e6e10fdca77d",
+  "persistence_run_id": 48122708747,
+  "verification_run_id": 48127110213,
+  "storage": {
+    "provider": "Supabase Storage",
+    "bucket": "celm-tokenizer-artifacts",
+    "artifact_sha256": "ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06",
+    "files": {
+      "celm-merges.txt": "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/celm-merges.txt",
+      "celm-vocab.json": "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/celm-vocab.json",
+      "training-report.json": "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/training-report.json",
+      "celm-tokenizer.json": "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/celm-tokenizer.json"
+    }
+  },
+  "evaluation": {
+    "report_file": "tokenizer-evaluation-report.json",
+    "expected_records": 101,
+    "evaluated_records": 101,
+    "all_records_are_test_split": true,
+    "exact_round_trip_pass_count": 101,
+    "failed_record_count": 0,
+    "content_hash_mismatch_count": 0,
+    "empty_record_count": 0,
+    "tokens_per_character": 0.23567,
+    "passed": true,
+    "training_performed": false,
+    "test_records_used_for_training": false
+  },
+  "interpretation": "This verifies tokenizer persistence, integrity, and exact encode/decode round-trip on the held-out test split. It does not establish language-model quality, semantic understanding, or answer accuracy.",
+  "evaluation_workflow_artifact": {
+    "artifact_id": 16197527190,
+    "name": "celm-persisted-tokenizer-evaluation",
+    "sha256": "d2c2e0878fdc79d639c6aba1f9be6e8569fd7b61e24c76cf9fcf9c1e40d0b637",
+    "expires_at": "2027-01-07T18:11:15Z"
+  }
+}
