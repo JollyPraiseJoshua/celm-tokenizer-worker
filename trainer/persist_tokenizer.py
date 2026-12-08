@@ -130,22 +130,32 @@ def main():
             raise RuntimeError(f"Storage verification failed for {name}")
         stored_paths[name] = path
 
-    # Upsert tokens in bounded batches. Existing seed rows at IDs 0..260 are
-    # corrected in-place; their database primary keys remain stable.
-    token_endpoint = rest_url("tokenizer_tokens?on_conflict=tokenizer_version%2Ctoken_id")
+    # Replace only rows belonging to this tokenizer version. The original
+    # 261-row draft has overlapping unique constraints on both token text and
+    # token_id; merge-upsert on token_id alone cannot reconcile mismatched IDs.
+    # A dated archive of the original tables was created before this import.
+    token_filter = urllib.parse.quote(VERSION, safe="")
+    request("DELETE", rest_url("tokenizer_tokens?tokenizer_version=eq." + token_filter),
+            expected=(200, 204))
+    request("DELETE", rest_url("tokenizer_merges?tokenizer_version=eq." + token_filter),
+            headers={"Accept-Profile": "celm"}, expected=(200, 204))
+
+    # Insert the complete canonical trained vocabulary after clearing only this
+    # version's rows. Other tokenizer versions are untouched.
+    token_endpoint = rest_url("tokenizer_tokens")
     for start in range(0, len(token_rows), 400):
         batch = token_rows[start:start + 400]
         request("POST", token_endpoint, batch, headers={
             "Content-Profile": "celm",
-            "Prefer": "resolution=merge-duplicates,return=minimal"
+            "Prefer": "return=minimal"
         }, expected=(200, 201, 204))
 
-    merge_endpoint = rest_url("tokenizer_merges?on_conflict=tokenizer_version%2Cmerge_rank")
+    merge_endpoint = rest_url("tokenizer_merges")
     for start in range(0, len(merge_rows), 400):
         batch = merge_rows[start:start + 400]
         request("POST", merge_endpoint, batch, headers={
             "Content-Profile": "celm",
-            "Prefer": "resolution=merge-duplicates,return=minimal"
+            "Prefer": "return=minimal"
         }, expected=(200, 201, 204))
 
     # Verify exact row counts and key relationships before marking the version ready.
