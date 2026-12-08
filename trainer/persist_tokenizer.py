@@ -77,8 +77,10 @@ def main():
     if len(set(vocab)) != len(vocab):
         raise RuntimeError("Vocabulary token strings are not unique.")
 
+    # Let PostgreSQL generate the identity primary key. The stable
+    # tokenizer_version + token_id unique key is used for safe upserts.
     token_rows = [
-        {"id": token_id + 1, "tokenizer_version": VERSION, "token": token, "token_id": token_id}
+        {"tokenizer_version": VERSION, "token": token, "token_id": token_id}
         for token, token_id in vocab.items()
     ]
     merge_rows = []
