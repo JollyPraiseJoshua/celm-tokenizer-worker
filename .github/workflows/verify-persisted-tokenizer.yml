@@ -56,3 +56,5 @@ jobs:
           path: evaluation-output/
           if-no-files-found: warn
           retention-days: 30
+
+# Trigger persisted-artifact verification after validating evaluator compatibility.
