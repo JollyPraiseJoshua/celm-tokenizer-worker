@@ -2,6 +2,11 @@ name: Persist CELM tokenizer to Supabase
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - trainer/persist_tokenizer.py
 
 permissions:
   actions: read
