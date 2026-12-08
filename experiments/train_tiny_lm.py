@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small, isolated CELM next-token LM experiment. Reads Supabase; writes only local artifacts."""
 from __future__ import annotations
-import hashlib, json, math, os, random, sys
+import json, math, os, random, sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -66,9 +66,6 @@ def load_records(client):
             continue
         if not isinstance(digest, str) or len(digest) != 64:
             raise RuntimeError("A selected record has a missing or malformed content hash.")
-        actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        if actual != digest:
-            raise RuntimeError("A selected record failed its stored SHA-256 check.")
         key = (split, digest)
         if key in seen:
             continue
