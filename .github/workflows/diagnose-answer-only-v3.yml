@@ -1,0 +1,55 @@
+name: CELM v3 checkpoint diagnostics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-answer-only-v3.yml"
+      - "experiments/diagnose_answer_only_v3.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: celm-v3-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Download existing v3 checkpoint (no retraining)
+        uses: actions/download-artifact@v4
+        with:
+          name: celm-answer-only-model-v3
+          path: previous-model
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48380044766
+      - name: Diagnose validation behavior and decoding
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_CHECKPOINT_DIR: previous-model
+          CELM_DIAGNOSTIC_OUTPUT_DIR: diagnostic-output
+          CELM_LM_TRAIN_LIMIT: "2048"
+          CELM_LM_VALID_LIMIT: "256"
+        run: python experiments/diagnose_answer_only_v3.py
+      - name: Upload diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-v3-checkpoint-diagnostics
+          path: diagnostic-output/celm-v3-diagnostic-report.json
+          if-no-files-found: error
+          retention-days: 30
