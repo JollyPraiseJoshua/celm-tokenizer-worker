@@ -31,7 +31,7 @@ jobs:
       - name: Train on approved train and validation splits only
         env:
           SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
-          SUPABASE_SERVICE_ROLE_KEY: \${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CELM_LM_TRAIN_LIMIT: "2048"
           CELM_LM_VALID_LIMIT: "256"
           CELM_LM_EPOCHS: "5"
