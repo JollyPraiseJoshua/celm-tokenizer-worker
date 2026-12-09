@@ -75,6 +75,8 @@ A small, CPU-only next-token prediction experiment is provided separately:
 - Defaults to 512 training records, 64 validation records, sequence length 128, and 2 epochs.
 - Deduplicates using stored content hashes within each split.
 - Never reads the held-out test split or the separate 101-record tokenizer evaluation set.
+- Initializes token and position embeddings with a small normal distribution, with the padding embedding kept at zero.
+- Records initial validation loss and logit scale, and includes a short greedy-generation smoke test in the report.
 - Writes a small model checkpoint and report as a 14-day GitHub Actions artifact.
 - Does not write model weights, training status, or any other data to Supabase.
 
