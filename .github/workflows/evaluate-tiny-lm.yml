@@ -1,0 +1,61 @@
+name: CELM held-out language-model evaluation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/evaluate-tiny-lm.yml"
+      - "experiments/evaluate_tiny_lm.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: celm-held-out-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out evaluator
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Download the frozen pilot checkpoint
+        uses: actions/download-artifact@v4
+        with:
+          name: celm-tiny-lm-pilot
+          repository: JollyPraiseJoshua/celm-tokenizer-worker
+          run-id: 48358142679
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: lm-input
+
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+
+      - name: Evaluate frozen model on held-out test set
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_LM_INPUT_DIR: lm-input
+          CELM_LM_OUTPUT_DIR: lm-evaluation-output
+        run: python experiments/evaluate_tiny_lm.py
+
+      - name: Upload held-out evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-held-out-evaluation
+          path: lm-evaluation-output/celm-held-out-evaluation-report.json
+          if-no-files-found: error
+          retention-days: 30
