@@ -115,6 +115,11 @@ class TinyGPT(nn.Module):
         self.head = nn.Linear(width, vocab_size, bias=False)
         self.head.weight = self.token.weight
         self.seq_len = seq_len
+        # Small GPT-style embeddings keep tied output logits well-scaled.
+        nn.init.normal_(self.token.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.position.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.token.weight[PAD_ID].zero_()
     def forward(self, ids):
         length = ids.size(1)
         causal = torch.triu(torch.ones(length, length, device=ids.device, dtype=torch.bool), diagonal=1)
@@ -139,6 +144,25 @@ def evaluate(model, loader, device):
         raise RuntimeError("Validation produced zero non-padding tokens.")
     return total_loss / total_tokens
 
+def generate_sample(model, tokenizer, prompt, max_new_tokens=48):
+    model.eval()
+    ids = tokenizer.encode(prompt).ids
+    if not ids:
+        raise RuntimeError("Generation prompt tokenized to an empty sequence.")
+    prompt_context = list(ids[-SEQ_LEN:])
+    generated = list(prompt_context)
+    with torch.no_grad():
+        for _ in range(max_new_tokens):
+            context = torch.tensor([generated[-SEQ_LEN:]], dtype=torch.long)
+            logits = model(context)[0, -1]
+            if not torch.isfinite(logits).all():
+                raise RuntimeError("Generation produced non-finite logits.")
+            next_id = int(torch.argmax(logits).item())
+            if next_id == EOS_ID:
+                break
+            generated.append(next_id)
+    return tokenizer.decode(generated[len(prompt_context):])
+
 def main():
     if min(TRAIN_LIMIT, VALID_LIMIT, SEQ_LEN, EPOCHS) < 1:
         raise RuntimeError("Pilot limits, sequence length, and epochs must be positive.")
@@ -153,6 +177,14 @@ def main():
     train_loader = DataLoader(Blocks(train_blocks), batch_size=8, shuffle=True)
     valid_loader = DataLoader(Blocks(valid_blocks), batch_size=8)
     model = TinyGPT(tokenizer.get_vocab_size(), SEQ_LEN).to(device)
+    model.eval()
+    with torch.no_grad():
+        probe = next(iter(valid_loader))[0][:2].to(device)
+        initial_logits = model(probe)
+        if not torch.isfinite(initial_logits).all():
+            raise RuntimeError("Initial model logits are non-finite.")
+        initial_logit_abs_max = float(initial_logits.abs().max().item())
+    initial_validation_loss = evaluate(model, valid_loader, device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.1)
     history, best_loss = [], float("inf")
     for epoch in range(EPOCHS):
@@ -174,10 +206,12 @@ def main():
         best_loss = min(best_loss, val_loss)
         history.append({"epoch": epoch + 1, "mean_train_batch_loss": running / max(steps, 1),
                         "validation_loss_per_token": val_loss,
-                        "validation_perplexity": math.exp(min(val_loss, 20.0)),
+                        "validation_perplexity": math.exp(val_loss) if val_loss < 80 else None,
                         "steps": steps})
         print(json.dumps(history[-1]), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
+    generation_prompt = "Question: What is a tokenizer?\nAnswer:"
+    generated_continuation = generate_sample(model, tokenizer, generation_prompt)
     torch.save({"state_dict": model.state_dict(), "config": {
         "architecture": "TinyGPT", "vocab_size": tokenizer.get_vocab_size(),
         "sequence_length": SEQ_LEN, "width": 128, "layers": 2, "heads": 4,
@@ -191,7 +225,14 @@ def main():
         "unique_sample_records": {"train": len(train_texts), "validation": len(valid_texts)},
         "token_blocks": {"train": len(train_blocks), "validation": len(valid_blocks)},
         "sequence_length": SEQ_LEN, "epochs": EPOCHS, "seed": SEED,
+        "initial_validation_loss": initial_validation_loss,
+        "initial_logits_absolute_max": initial_logit_abs_max,
         "history": history, "best_validation_loss": best_loss,
+        "generation_smoke_test": {
+            "prompt": generation_prompt,
+            "generated_continuation": generated_continuation,
+            "note": "Greedy sample only; not a measure of factual accuracy or answer quality."
+        },
         "held_out_evaluation_set_used": False, "test_split_read": False,
         "database_write_performed": False, "model_weights_persisted_to_database": False,
         "limitations": [
