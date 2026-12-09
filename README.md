@@ -76,7 +76,7 @@ A small, CPU-only next-token prediction experiment is provided separately:
 - Deduplicates using stored content hashes within each split.
 - Never reads the held-out test split or the separate 101-record tokenizer evaluation set.
 - Initializes token and position embeddings with a small normal distribution, with the padding embedding kept at zero.
-- Records initial validation loss and logit scale, and includes a short greedy-generation smoke test in the report.
+- Records initial validation loss and logit scale, and includes eight fixed greedy-generation diagnostic prompts covering definitions, explanations, lists, science, basic maths, coding, grammar, and instructions. The report records continuation length, token diversity, and whether generation stopped at EOS or reached its token limit.
 - Writes a small model checkpoint and report as a 14-day GitHub Actions artifact.
 - Does not write model weights, training status, or any other data to Supabase.
 
