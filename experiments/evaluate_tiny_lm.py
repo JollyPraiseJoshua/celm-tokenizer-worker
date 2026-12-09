@@ -69,8 +69,8 @@ def normalize(text: str) -> str:
 
 
 def parse_task_answer(text: str):
-    task = re.search(r"TASK:\\s*(.*?)\\s*ANSWER:", text, flags=re.I | re.S)
-    answer = re.search(r"ANSWER:\\s*(.*?)(?=\\n\\s*(?:WORKING|CHECK|RUBRIC)\\b|$)", text, flags=re.I | re.S)
+    task = re.search(r"TASK:\s*(.*?)\s*ANSWER:", text, flags=re.I | re.S)
+    answer = re.search(r"ANSWER:\s*(.*?)(?=\n\s*(?:WORKING|CHECK|RUBRIC)\\b|$)", text, flags=re.I | re.S)
     if not task or not answer:
         return None
     return task.group(1).strip(), answer.group(1).strip()
@@ -151,11 +151,11 @@ def main():
         if not parsed:
             continue
         task, reference = parsed
-        prediction = generate(model, tokenizer, "TASK: " + task + "\\nANSWER:", seq_len)
+        prediction = generate(model, tokenizer, "TASK: " + task + "\nANSWER:", seq_len)
         exact = normalize(prediction) == normalize(reference)
         f1 = token_f1(prediction, reference)
         label = row.get("source_label") or "uncategorized"
-        topic = re.search(r"topic:\\s*([^|]+)", label, flags=re.I)
+        topic = re.search(r"topic:\s*([^|]+)", label, flags=re.I)
         category = topic.group(1).strip() if topic else "uncategorized"
         category_scores[category].append({"exact_match": exact, "token_f1": f1})
         scored.append({"item": index + 1, "category": category, "exact_match": exact, "token_f1": round(f1, 4)})
@@ -205,7 +205,7 @@ def main():
         ]
     }
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    (OUTPUT / "celm-held-out-evaluation-report.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    (OUTPUT / "celm-held-out-evaluation-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": "completed",
         "held_out_records": len(test_rows),
