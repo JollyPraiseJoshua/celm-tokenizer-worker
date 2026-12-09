@@ -1,0 +1,46 @@
+name: CELM instruction-format training v2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/train-instruction-v2.yml"
+      - "experiments/train_tiny_lm_v2.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-instruction-training-v2
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Train v2 using approved train and validation splits only
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_LM_TRAIN_LIMIT: "2048"
+          CELM_LM_VALID_LIMIT: "256"
+          CELM_LM_EPOCHS: "3"
+          CELM_LM_SEQUENCE_LENGTH: "256"
+        run: python experiments/train_tiny_lm_v2.py
+      - name: Upload v2 checkpoint and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-instruction-model-v2
+          path: lm-output/
+          if-no-files-found: error
+          retention-days: 30
