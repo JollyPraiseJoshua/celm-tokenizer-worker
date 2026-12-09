@@ -144,13 +144,14 @@ def evaluate(model, loader, device):
         raise RuntimeError("Validation produced zero non-padding tokens.")
     return total_loss / total_tokens
 
-def generate_sample(model, tokenizer, prompt, max_new_tokens=48):
+def generate_sample(model, tokenizer, prompt, max_new_tokens=64):
     model.eval()
     ids = tokenizer.encode(prompt).ids
     if not ids:
         raise RuntimeError("Generation prompt tokenized to an empty sequence.")
     prompt_context = list(ids[-SEQ_LEN:])
     generated = list(prompt_context)
+    ended_with_eos = False
     with torch.no_grad():
         for _ in range(max_new_tokens):
             context = torch.tensor([generated[-SEQ_LEN:]], dtype=torch.long)
@@ -159,9 +160,20 @@ def generate_sample(model, tokenizer, prompt, max_new_tokens=48):
                 raise RuntimeError("Generation produced non-finite logits.")
             next_id = int(torch.argmax(logits).item())
             if next_id == EOS_ID:
+                ended_with_eos = True
                 break
             generated.append(next_id)
-    return tokenizer.decode(generated[len(prompt_context):])
+    continuation_ids = generated[len(prompt_context):]
+    continuation = tokenizer.decode(continuation_ids)
+    unique_ratio = (len(set(continuation_ids)) / len(continuation_ids)
+                    if continuation_ids else 0.0)
+    return {
+        "generated_continuation": continuation,
+        "generated_token_count": len(continuation_ids),
+        "unique_token_ratio": unique_ratio,
+        "ended_with_eos": ended_with_eos,
+        "hit_generation_limit": len(continuation_ids) >= max_new_tokens
+    }
 
 def main():
     if min(TRAIN_LIMIT, VALID_LIMIT, SEQ_LEN, EPOCHS) < 1:
@@ -210,8 +222,26 @@ def main():
                         "steps": steps})
         print(json.dumps(history[-1]), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    generation_prompt = "Question: What is a tokenizer?\nAnswer:"
-    generated_continuation = generate_sample(model, tokenizer, generation_prompt)
+    # Fixed diagnostic prompts span several simple task types. These are
+    # qualitative probes, not a held-out benchmark or automatic correctness score.
+    evaluation_prompts = [
+        {"category": "definition", "prompt": "Question: What is a tokenizer?\nAnswer:"},
+        {"category": "explanation", "prompt": "Question: Why do people use computers?\nAnswer:"},
+        {"category": "list_instruction", "prompt": "Question: Give two benefits of reading books.\nAnswer:"},
+        {"category": "science", "prompt": "Question: What is photosynthesis?\nAnswer:"},
+        {"category": "basic_math", "prompt": "Question: How do you find the area of a rectangle?\nAnswer:"},
+        {"category": "coding", "prompt": "Question: Write a simple Python function that adds two numbers.\nAnswer:"},
+        {"category": "grammar", "prompt": "Question: Correct this sentence: She go to school every day.\nAnswer:"},
+        {"category": "instruction", "prompt": "Question: Explain the word 'honest' in one short sentence.\nAnswer:"}
+    ]
+    generation_results = []
+    for item in evaluation_prompts:
+        result = generate_sample(model, tokenizer, item["prompt"])
+        generation_results.append({
+            "category": item["category"],
+            "prompt": item["prompt"],
+            **result
+        })
     torch.save({"state_dict": model.state_dict(), "config": {
         "architecture": "TinyGPT", "vocab_size": tokenizer.get_vocab_size(),
         "sequence_length": SEQ_LEN, "width": 128, "layers": 2, "heads": 4,
@@ -228,10 +258,12 @@ def main():
         "initial_validation_loss": initial_validation_loss,
         "initial_logits_absolute_max": initial_logit_abs_max,
         "history": history, "best_validation_loss": best_loss,
-        "generation_smoke_test": {
-            "prompt": generation_prompt,
-            "generated_continuation": generated_continuation,
-            "note": "Greedy sample only; not a measure of factual accuracy or answer quality."
+        "generation_diagnostic_suite": {
+            "decoding": "greedy",
+            "max_new_tokens_per_prompt": 64,
+            "prompt_count": len(generation_results),
+            "results": generation_results,
+            "note": "Qualitative diagnostic probes only. Outputs are not automatically graded and do not establish factual accuracy, reasoning, or instruction-following ability."
         },
         "held_out_evaluation_set_used": False, "test_split_read": False,
         "database_write_performed": False, "model_weights_persisted_to_database": False,
