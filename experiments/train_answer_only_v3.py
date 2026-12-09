@@ -137,6 +137,8 @@ def evaluate(model, loader):
     return total / count
 
 def generate(model, tokenizer, question):
+    # Disable dropout during inference; otherwise training-mode dropout corrupts diagnostics.
+    model.eval()
     prompt = "Question: " + question + "\nAnswer:"
     ids = tokenizer.encode(prompt).ids[-SEQ_LEN:]
     generated = list(ids)
@@ -148,7 +150,15 @@ def generate(model, tokenizer, question):
             next_id = int(logits.argmax().item())
             if next_id == EOS_ID: break
             generated.append(next_id)
-    return tokenizer.decode(generated[len(ids):])
+    continuation = generated[len(ids):]
+    unique_ratio = len(set(continuation)) / len(continuation) if continuation else 0.0
+    return {
+        "answer": tokenizer.decode(continuation),
+        "generated_token_count": len(continuation),
+        "unique_token_ratio": unique_ratio,
+        "ended_with_eos": len(continuation) < 96,
+        "hit_generation_limit": len(continuation) >= 96
+    }
 
 def main():
     if min(TRAIN_LIMIT, VALID_LIMIT, SEQ_LEN, EPOCHS) < 1: raise RuntimeError("Limits must be positive.")
@@ -202,7 +212,7 @@ def main():
         "objective":"Causal next-token loss is masked on Question/prompt tokens; only Answer tokens and EOS contribute.",
         "prompt_format":"Question: ...\\nAnswer:","initial_validation_answer_loss":initial,
         "history":history,"best_validation_answer_loss":best,
-        "generation_diagnostics":generations,"test_split_read":False,
+        "generation_diagnostics":generations,"generation_mode":"eval (dropout disabled)","test_split_read":False,
         "held_out_101_record_set_read":False,"database_write_performed":False,
         "limitations":["Small CPU experiment; not production-ready.","Validation loss is not a measure of factual correctness.",
           "Generation diagnostics are qualitative only; keep the separate previously used 101-record test set untouched."]}
