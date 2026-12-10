@@ -395,3 +395,5 @@ if __name__ == "__main__":
     except Exception as exc:
         print(f"CELM COMBINED LEARNING PILOT FAILED: {exc}", file=sys.stderr)
         raise
+
+# Combined-learning pilot entrypoint; workflow dispatch is also available.
