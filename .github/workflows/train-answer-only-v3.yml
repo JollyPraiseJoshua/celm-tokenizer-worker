@@ -1,11 +1,7 @@
 name: CELM answer-only training v3
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/train-answer-only-v3.yml"
-      - "experiments/train_answer_only_v3.py"
+  workflow_dispatch:
 
 permissions:
   contents: read
