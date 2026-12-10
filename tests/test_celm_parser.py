@@ -1,4 +1,5 @@
 import unittest
+import experiments.train_answer_only_v3 as trainer
 from experiments.train_answer_only_v3 import parse_qa, make_examples, IGNORE_ID, EOS_ID, PAD_ID
 
 class FakeEncoding:
@@ -45,7 +46,12 @@ class ParserTests(unittest.TestCase):
 
     def test_answer_truncation_is_reported(self):
         audit = {}
-        make_examples(FakeTokenizer(), [("q", "long answer")], audit)
+        original = trainer.SEQ_LEN
+        try:
+            trainer.SEQ_LEN = 6
+            make_examples(FakeTokenizer(), [("q", "long answer")], audit)
+        finally:
+            trainer.SEQ_LEN = original
         self.assertEqual(audit["answer_truncated"], 1)
         self.assertLess(audit["answer_token_retention"], 1.0)
 
