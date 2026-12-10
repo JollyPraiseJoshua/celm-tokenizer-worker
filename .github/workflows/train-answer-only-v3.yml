@@ -25,7 +25,7 @@ jobs:
       - name: Install CELM dependencies
         run: python -m pip install -r requirements-lm.txt
       - name: Verify parser and sequence tests before training
-        run: python -m unittest tests/test_celm_parser.py
+        run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Train on approved train and validation splits only
         env:
           SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
