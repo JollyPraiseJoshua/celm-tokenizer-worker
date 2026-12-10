@@ -23,7 +23,7 @@ class ParserTests(unittest.TestCase):
             ("Why?", "Because.", "short_qa"))
 
     def test_instruction_and_explanation_are_preserved(self):
-        parsed = parse_qa('Instruction: "Explain gravity."\\nAnswer:\\nGravity attracts masses.\\nExplanation: It acts between objects with mass.')
+        parsed = parse_qa('Instruction: "Explain gravity."\nAnswer:\nGravity attracts masses.\nExplanation: It acts between objects with mass.')
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed[0], "Explain gravity.")
         self.assertIn("Gravity attracts masses.", parsed[1])
