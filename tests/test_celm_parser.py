@@ -38,9 +38,9 @@ class ParserTests(unittest.TestCase):
         audit = {}
         examples = make_examples(FakeTokenizer(), [("q", "a")], audit)
         x, y = examples[0]
-        self.assertEqual(y[:3].tolist(), [IGNORE_ID, 20, 21])
-        self.assertEqual(int(y[3]), EOS_ID)
-        self.assertTrue(all(v == IGNORE_ID for v in y[4:].tolist()))
+        self.assertEqual(y[:3].tolist(), [IGNORE_ID, IGNORE_ID, 20])
+        self.assertEqual(int(y[5]), EOS_ID)
+        self.assertTrue(all(v == IGNORE_ID for v in y[6:].tolist()))
         self.assertEqual(audit["examples"], 1)
 
     def test_answer_truncation_is_reported(self):
