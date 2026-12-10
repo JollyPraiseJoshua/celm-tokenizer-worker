@@ -10,7 +10,7 @@ from torch import nn
 from supabase import create_client
 from tokenizers import Tokenizer
 
-from experiments.train_answer_only_v3 import TinyGPT, required, PAD_ID, EOS_ID, IGNORE_ID
+from train_answer_only_v3 import TinyGPT, required, PAD_ID, EOS_ID, IGNORE_ID
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_MEMORIZATION_OUTPUT_DIR", str(ROOT / "memorization-output")))
