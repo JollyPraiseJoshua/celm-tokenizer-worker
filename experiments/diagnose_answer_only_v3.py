@@ -121,10 +121,13 @@ def main():
     model.eval()
 
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
-    _, valid_pairs, fetched, skipped = load_records(client)
-    examples = make_examples(tokenizer, valid_pairs)
-    loader = DataLoader(Examples(examples), batch_size=8, shuffle=False)
-    metrics = batch_metrics(model, loader, tokenizer)
+    train_pairs, valid_pairs, fetched, skipped, formats = load_records(client)
+    train_examples = make_examples(tokenizer, train_pairs)
+    valid_examples = make_examples(tokenizer, valid_pairs)
+    train_loader = DataLoader(Examples(train_examples), batch_size=8, shuffle=False)
+    valid_loader = DataLoader(Examples(valid_examples), batch_size=8, shuffle=False)
+    train_metrics = batch_metrics(model, train_loader, tokenizer)
+    valid_metrics = batch_metrics(model, valid_loader, tokenizer)
     probes = [
         "What is a tokenizer?",
         "Why should raw data be retained before cleaning?",
@@ -138,26 +141,35 @@ def main():
             "greedy": generate(model, tokenizer, question, "greedy"),
             "top_k_sampling": generate(model, tokenizer, question, "top_k_sampling"),
         })
+    seen_question_probes = [{"question": q, "reference_answer": a,
+        "greedy": generate(model, tokenizer, q, "greedy")} for q, a in train_pairs[:8]]
     report = {
-        "experiment": "CELM v3 checkpoint diagnostic",
+        "experiment": "CELM v3 train-versus-validation diagnostic",
         "checkpoint": "run 48380044766 artifact celm-answer-only-model-v3",
         "validation_split_only": True,
         "held_out_101_record_test_set_read": False,
         "database_write_performed": False,
         "records_fetched_for_split_selection": fetched,
+        "training_pairs_selected": len(train_pairs),
         "validation_pairs_selected": len(valid_pairs),
-        "skipped_unparseable": skipped["validation"],
-        "examples_evaluated": len(examples),
+        "skipped_unparseable": skipped,
+        "parsed_format_counts": formats,
+        "training_examples_evaluated": len(train_examples),
+        "validation_examples_evaluated": len(valid_examples),
         "tokenizer_vocab_size": tokenizer.get_vocab_size(),
-        "metrics": metrics,
-        "generation_diagnostics": generations,
+        "training_metrics": train_metrics,
+        "validation_metrics": valid_metrics,
+        "seen_training_question_probes": seen_question_probes,
+        "unseen_validation_question_generation": generations,
         "interpretation_note": "Validation token accuracy/loss measures next-token fit, not factual correctness. Sampling is diagnostic, not a model-quality guarantee."
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "celm-v3-diagnostic-report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps({"status":"completed","examples_evaluated":len(examples),
-                      "answer_loss_per_token":metrics["answer_loss_per_token"],
-                      "first_answer_token_top1_accuracy":metrics["first_answer_token_top1_accuracy"],
+    print(json.dumps({"status":"completed","training_examples":len(train_examples),
+                      "validation_examples":len(valid_examples),
+                      "training_answer_loss_per_token":train_metrics["answer_loss_per_token"],
+                      "validation_answer_loss_per_token":valid_metrics["answer_loss_per_token"],
+                      "validation_first_answer_token_top1_accuracy":valid_metrics["first_answer_token_top1_accuracy"],
                       "report":"celm-v3-diagnostic-report.json"}, indent=2), flush=True)
 
 if __name__ == "__main__":
