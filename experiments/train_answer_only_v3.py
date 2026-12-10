@@ -234,9 +234,15 @@ def main():
             "validation_answer_loss_per_token": val, "validation_perplexity": math.exp(val) if val < 80 else None,
             "steps": steps}
         history.append(entry); print(json.dumps(entry), flush=True)
+    final_train_loss = evaluate(model, DataLoader(Examples(train_data), batch_size=8))
     probes = ["What is a tokenizer?", "Why should raw data be retained before cleaning?",
         "How do you calculate the average speed if a journey covers 180 kilometres in three hours?",
         "Why is binary search unsuitable for an unsorted list?"]
+    # Include four real prompts from the training sample to test whether the model
+    # can learn even examples it has directly seen; this is a diagnostic, not a
+    # claim of generalization or factual correctness.
+    memorization_probes = [{"question": q, "reference_answer": a,
+        "generation": generate(model, tokenizer, q)} for q, a in train_pairs[:4]]
     generations = [{"question": q, "answer": generate(model, tokenizer, q)} for q in probes]
     torch.save({"state_dict": model.state_dict(), "config": {"architecture":"TinyGPT",
         "vocab_size":tokenizer.get_vocab_size(),"sequence_length":SEQ_LEN,"width":128,"layers":2,
@@ -249,7 +255,9 @@ def main():
         "sequence_length":SEQ_LEN,"epochs":EPOCHS,"seed":SEED,
         "objective":"Causal next-token loss is masked on Question/prompt tokens; only complete retained Answer tokens and EOS contribute.",
         "prompt_format":"Question: ...\\nAnswer:","initial_validation_answer_loss":initial,
+        "final_train_answer_loss":final_train_loss,
         "history":history,"best_validation_answer_loss":best,
+        "memorization_probes_on_seen_training_questions":memorization_probes,
         "answer_truncation_audit":{"train":train_audit,"validation":valid_audit},
         "generation_diagnostics":generations,"generation_mode":"eval (dropout disabled)",
         "test_split_read":False,"held_out_101_record_set_read":False,"database_write_performed":False,
