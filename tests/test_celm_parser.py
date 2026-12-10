@@ -1,13 +1,24 @@
 import unittest
-from experiments.train_answer_only_v3 import parse_qa
+from experiments.train_answer_only_v3 import parse_qa, make_examples, IGNORE_ID, EOS_ID, PAD_ID
+
+class FakeEncoding:
+    def __init__(self, ids): self.ids = ids
+
+class FakeTokenizer:
+    def encode(self, text):
+        # Stable toy IDs: prompt starts with 10; answer text maps to 20+.
+        if text.startswith("Question: "):
+            return FakeEncoding([10, 11, 12])
+        return FakeEncoding([20, 21, 22, 23])
+    def decode(self, ids): return str(ids)
 
 class ParserTests(unittest.TestCase):
     def test_question_answer(self):
-        self.assertEqual(parse_qa("Question: What is X? Answer: X is a concept."), 
+        self.assertEqual(parse_qa("Question: What is X? Answer: X is a concept."),
             ("What is X?", "X is a concept.", "question_answer"))
 
     def test_short_q_a(self):
-        self.assertEqual(parse_qa("Q: Why? A: Because."), 
+        self.assertEqual(parse_qa("Q: Why? A: Because."),
             ("Why?", "Because.", "short_qa"))
 
     def test_instruction_and_explanation_are_preserved(self):
@@ -22,6 +33,21 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(parse_qa(""))
         self.assertIsNone(parse_qa("Q: A:"))
         self.assertIsNone(parse_qa("unlabelled text"))
+
+    def test_answer_only_alignment_eos_and_padding(self):
+        audit = {}
+        examples = make_examples(FakeTokenizer(), [("q", "a")], audit)
+        x, y = examples[0]
+        self.assertEqual(y[:3].tolist(), [IGNORE_ID, 20, 21])
+        self.assertEqual(int(y[3]), EOS_ID)
+        self.assertTrue(all(v == IGNORE_ID for v in y[4:].tolist()))
+        self.assertEqual(audit["examples"], 1)
+
+    def test_answer_truncation_is_reported(self):
+        audit = {}
+        make_examples(FakeTokenizer(), [("q", "long answer")], audit)
+        self.assertEqual(audit["answer_truncated"], 1)
+        self.assertLess(audit["answer_token_retention"], 1.0)
 
 if __name__ == "__main__":
     unittest.main()
