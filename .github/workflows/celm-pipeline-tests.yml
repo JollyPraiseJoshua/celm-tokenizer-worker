@@ -1,4 +1,4 @@
-name: CELM data pipeline tests
+name: CELM data pipeline tests # includes controlled-experiment parser and sequence checks
 
 on:
   push:
