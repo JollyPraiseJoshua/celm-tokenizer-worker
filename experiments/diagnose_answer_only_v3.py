@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader, Dataset
 from tokenizers import Tokenizer
 from supabase import create_client
 
-from experiments.train_answer_only_v3 import (
+from train_answer_only_v3 import (
     TinyGPT, Examples, load_records, make_examples, required, SEQ_LEN,
     PAD_ID, EOS_ID, IGNORE_ID
 )
