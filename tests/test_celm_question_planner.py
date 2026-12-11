@@ -18,6 +18,11 @@ class QuestionPlannerTests(unittest.TestCase):
         self.assertEqual(plan["intent"], "practical_guidance")
         self.assertIn("ordered practical steps", plan["information_needed"])
 
+    def test_affordability_question_extracts_cost_needs(self):
+        plan = make_plan("How can a farmer improve soil fertility without spending too much money?")
+        self.assertEqual(plan["intent"], "practical_guidance")
+        self.assertIn("lower-cost alternatives", plan["information_needed"])
+
     def test_current_information_flag(self):
         plan = make_plan("What is the latest exchange rate today?")
         self.assertTrue(plan["requires_current_information"])
