@@ -1,0 +1,43 @@
+name: CELM foundation corpus readiness audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [celm-foundation-v1]
+    paths:
+      - "experiments/audit_foundation_readiness.py"
+      - "docs/CELM_FOUNDATION_MODEL_V1.md"
+      - ".github/workflows/celm-foundation-readiness.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-foundation-readiness
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Run read-only corpus readiness audit
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_AUDIT_OUTPUT_DIR: foundation-readiness-output
+        run: python experiments/audit_foundation_readiness.py
+      - name: Upload readiness report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-foundation-readiness-report
+          path: foundation-readiness-output/celm-foundation-readiness-report.json
+          if-no-files-found: error
+          retention-days: 30
