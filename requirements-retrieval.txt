@@ -1,0 +1,2 @@
+# Read-only retrieval worker dependencies
+supabase==2.27.2
