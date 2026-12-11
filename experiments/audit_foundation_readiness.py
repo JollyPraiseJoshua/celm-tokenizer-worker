@@ -243,7 +243,7 @@ def main():
         "cross_dataset_hash_overlap": cross_dataset_overlap,
         "protected_test_set_read": False,
         "database_writes": False,
-    }, flush=True))
+    }))
 
 
 if __name__ == "__main__":
