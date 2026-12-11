@@ -1,113 +1,105 @@
 #!/usr/bin/env python3
-"""Read-only CELM checkpoint/generation diagnostic. Never reads the protected test split."""
+"""Read-only unfamiliar-question evaluation of the preserved CELM baseline."""
 import json, os, random, re
 from pathlib import Path
 import torch
 from tokenizers import Tokenizer
-from supabase import create_client
-from train_celm_combined_general_qa import (
-    TinyGPT, fetch_dataset, qa_pairs, generate, required, SEQ_LEN,
-    PAD_ID, EOS_ID, QA_DATASET_ID, BUCKET, TOKENIZER_PATH
-)
+from train_celm_combined_general_qa import TinyGPT, generate, SEQ_LEN, PAD_ID, EOS_ID
 
-ARTIFACT = Path(os.getenv("CELM_BASELINE_DIR", "baseline"))
+BASELINE = Path(os.getenv("CELM_BASELINE_DIR", "baseline"))
 OUT = Path(os.getenv("CELM_DIAGNOSTIC_OUTPUT_DIR", "diagnostic-output"))
 SEED = 20261211
 
-def sample_generate(model, tokenizer, question, temperature=0.8, top_k=40, repetition_penalty=1.15):
+# Authored specifically for evaluation; these prompts are not fetched from training/validation rows.
+CASES = [
+("mathematics","A shop reduces a 240,000-shilling item by 15%. What is the sale price? Explain the calculation.", "15% of 240,000 is 36,000; subtract discount; 204,000 shillings."),
+("mathematics","A tank is 3/5 full. After adding 24 litres it becomes 4/5 full. What is its capacity?", "The added 24 litres represents 1/5; capacity is 120 litres."),
+("mathematics","Explain why dividing by zero is undefined, using a simple example.", "Division asks how many groups; no number multiplied by zero gives a nonzero dividend; distinguish 0/5 from 5/0."),
+("mathematics","A bus travels 150 km in 2.5 hours. Find its average speed and explain what the result means.", "Average speed = distance/time = 60 km/h; average not necessarily constant speed."),
+("science","Why does a metal spoon feel colder than a wooden spoon in the same room?", "Both at same temperature; metal conducts heat away from skin faster; sensation is heat transfer."),
+("science","Explain how the water cycle can return water from the ocean to land.", "Evaporation, condensation/clouds, wind transport, precipitation, runoff/infiltration."),
+("science","What would happen to a simple food chain if its primary producer population sharply decreased?", "Less energy/food at base; consumers decline or shift; effects propagate; depends on alternatives."),
+("science","Why do we see lightning before hearing thunder?", "Light travels much faster than sound; both produced by same event; delay depends on distance."),
+("biology","How are the roles of roots and leaves different in a typical green plant?", "Roots anchor/absorb water/minerals; leaves capture light and exchange gases/photosynthesis."),
+("biology","Why can antibiotics treat many bacterial infections but not ordinary viral infections?", "Different biological structures/processes; antibiotics target bacterial processes; viruses replicate using host cells; don't use antibiotics for viruses."),
+("computing","A program works for a list of 10 numbers but becomes very slow for 1 million. What should a developer investigate?", "Algorithmic complexity, nested loops/data structures, profiling, I/O/database/network; measure before optimizing."),
+("computing","Explain the difference between encryption and hashing, and give one use for each.", "Encryption reversible with key for confidentiality; hashing one-way fixed digest for integrity/password verification; salt for passwords."),
+("computing","Why is binary search not reliable on an unsorted list?", "Requires sorted order to discard half based on comparison; sort first or use linear search."),
+("computing","A website shows old information after a user saves changes. Give several possible causes to investigate.", "Persistence/API errors, cache, stale client state, race/async, wrong record/environment; inspect network/logs/database."),
+("history","Why do historians compare multiple independent sources when studying an event?", "Reduce bias/errors; corroboration; different perspectives; assess provenance/context; sources can disagree."),
+("geography","How can deforestation in a mountain watershed affect communities downstream?", "Less interception/root stability; erosion/sediment, runoff/flooding, reduced water quality/flow regulation; context matters."),
+("economics","Explain how a shortage can affect the price of a product when demand stays similar.", "Supply falls relative to demand; upward price pressure; not guaranteed if controls/substitutes/other factors."),
+("economics","What is the difference between revenue and profit for a small business?", "Revenue is sales income; profit is revenue minus costs; example."),
+("civics","Why are independent courts important in a system of government?", "Interpret law, resolve disputes, check unlawful actions, protect rights; impartiality/rule of law."),
+("agriculture","Why might rotating crops help maintain soil productivity?", "Different nutrient demands/root structures; break pest/disease cycles; legumes may add nitrogen; not universal."),
+("environment","Explain one way wetlands can reduce flood damage and one limitation.", "Store/slow water, absorb runoff; finite capacity, degraded/urbanized wetlands, extreme floods."),
+("language","What is the difference between a claim and evidence in an argument?", "Claim is asserted conclusion; evidence is support/data/examples; reasoning connects evidence to claim."),
+("logic","All tulips are plants. Some plants grow in shade. Can we conclude that some tulips grow in shade? Explain.", "No; overlap between tulips and shade-growing plants not established."),
+("logic","A farmer has chickens and goats: 12 heads and 32 legs. How many goats are there? Show the reasoning.", "Let g goats, c chickens; g+c=12, 4g+2c=32; g=4, c=8."),
+("practical","A phone becomes hot while charging. Give safe first steps and explain what not to do.", "Unplug if unusually hot, stop use, ventilate, use approved charger, inspect damage; don't cover/cool with water/open battery; service if recurring."),
+("practical","A community wants to reduce mosquito breeding near homes. Suggest practical measures and explain why they help.", "Remove/cover standing water, clean containers/drains, screens/nets, local public-health guidance; larvae need standing water."),
+("multi-step","A school library has 500 books. It buys 80, lends 125, then receives 40 returned books. How many are currently available if all other books remain on shelves?", "500+80-125+40=495; clarify returned books are available."),
+("comparison","Compare renewable and non-renewable energy sources, including one advantage and one limitation of each.", "Renewable replenished on human timescales (solar/wind); variable/location/storage; nonrenewable finite (coal/oil/gas); dispatchable/energy dense but emissions/depletion."),
+("causal reasoning","A town adds streetlights and crime later falls. Why is this alone insufficient to prove the lights caused the fall?", "Correlation not causation; confounders, trends, policing, reporting; compare controls/before-after evidence."),
+("explanation","Explain photosynthesis to a 12-year-old without using unexplained scientific jargon.", "Plants use light energy, water and carbon dioxide to make sugars; oxygen released; accessible explanation.")
+]
+
+def sample(model, tokenizer, question):
     model.eval()
-    prompt_ids = tokenizer.encode("Question: " + question + "\\nAnswer:").ids[-SEQ_LEN:]
+    prompt_ids = tokenizer.encode("Question: " + question + "\nAnswer:").ids[-SEQ_LEN:]
     generated = list(prompt_ids)
     ended = False
+    torch.manual_seed(SEED)
     with torch.no_grad():
-        for _ in range(96):
-            ids = torch.tensor([generated[-SEQ_LEN:]], dtype=torch.long)
-            logits = model(ids)[0, -1].float()
+        for _ in range(128):
+            x = torch.tensor([generated[-SEQ_LEN:]], dtype=torch.long)
+            logits = model(x)[0,-1].float()
             if not torch.isfinite(logits).all():
-                raise RuntimeError("Non-finite logits.")
-            # Penalize already generated continuation tokens, not the prompt.
-            for token_id in set(generated[len(prompt_ids):]):
-                if logits[token_id] > 0: logits[token_id] /= repetition_penalty
-                else: logits[token_id] *= repetition_penalty
-            logits = logits / temperature
-            values, indices = torch.topk(logits, min(top_k, logits.numel()))
-            filtered = torch.full_like(logits, float("-inf"))
-            filtered[indices] = values
-            probs = torch.softmax(filtered, dim=-1)
-            nxt = int(torch.multinomial(probs, 1).item())
-            if nxt == EOS_ID:
-                ended = True
-                break
+                raise RuntimeError("Non-finite logits")
+            for tid in set(generated[len(prompt_ids):]):
+                if logits[tid] > 0: logits[tid] /= 1.15
+                else: logits[tid] *= 1.15
+            logits /= 0.8
+            values, indices = torch.topk(logits, min(40, logits.numel()))
+            filtered = torch.full_like(logits, float("-inf")); filtered[indices] = values
+            nxt = int(torch.multinomial(torch.softmax(filtered, dim=-1),1).item())
+            if nxt == EOS_ID: ended=True; break
             generated.append(nxt)
-    continuation = generated[len(prompt_ids):]
-    answer = tokenizer.decode(continuation).strip()
-    return {
-        "answer": answer, "tokens": len(continuation), "ended_with_eos": ended,
-        "unique_token_ratio": len(set(continuation))/max(1,len(continuation)),
-        "visible_characters": sum(ch.isalnum() for ch in answer),
-        "repeated_4grams": repeated_ngrams(answer)
-    }
-
-def repeated_ngrams(text):
-    words = re.findall(r"[a-z0-9]+", text.lower())
-    grams = [tuple(words[i:i+4]) for i in range(max(0,len(words)-3))]
-    return sum(1 for g in set(grams) if grams.count(g)>1)
+    cont=generated[len(prompt_ids):]
+    answer=tokenizer.decode(cont).strip()
+    words=re.findall(r"[a-z0-9]+",answer.lower())
+    return {"answer":answer,"generated_tokens":len(cont),"ended_with_eos":ended,
+            "unique_token_ratio":len(set(cont))/max(1,len(cont)),
+            "repeated_4gram_count":sum(1 for n in set(tuple(words[i:i+4]) for i in range(max(0,len(words)-3))) if words.count(" ".join(n))>1)}
 
 def main():
     random.seed(SEED); torch.manual_seed(SEED); torch.set_num_threads(2)
-    OUT.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = ARTIFACT / "celm-combined-best-checkpoint.pt"
-    tokenizer_path = ARTIFACT / "celm-tokenizer.json"
-    if not checkpoint_path.exists() or not tokenizer_path.exists():
-        raise RuntimeError("Baseline checkpoint/tokenizer artifact files are missing.")
-    tokenizer = Tokenizer.from_file(str(tokenizer_path))
+    OUT.mkdir(parents=True,exist_ok=True)
+    cp=BASELINE/"celm-combined-best-checkpoint.pt"
+    tp=BASELINE/"celm-tokenizer.json"
+    if not cp.exists() or not tp.exists(): raise RuntimeError("Baseline checkpoint/tokenizer missing")
+    tokenizer=Tokenizer.from_file(str(tp))
     if tokenizer.get_vocab_size()!=19474 or tokenizer.token_to_id("<|pad|>")!=PAD_ID or tokenizer.token_to_id("<|eos|>")!=EOS_ID:
-        raise RuntimeError("Tokenizer vocabulary or special-token IDs mismatch.")
-    checkpoint = torch.load(checkpoint_path,map_location="cpu",weights_only=False)
+        raise RuntimeError("Tokenizer vocabulary/special-token mismatch")
+    checkpoint=torch.load(cp,map_location="cpu",weights_only=False)
     cfg=checkpoint["config"]
     model=TinyGPT(cfg["vocab_size"],cfg["sequence_length"],width=cfg["width"],layers=cfg["layers"],heads=cfg["heads"])
     model.load_state_dict(checkpoint["state_dict"])
-    client=create_client(required("SUPABASE_URL"),required("SUPABASE_SERVICE_ROLE_KEY"))
-    train_rows,val_rows=fetch_dataset(client,QA_DATASET_ID)
-    train_pairs,_=qa_pairs(train_rows); val_pairs,_=qa_pairs(val_rows)
-    rng=random.Random(SEED); rng.shuffle(train_pairs); rng.shuffle(val_pairs)
-    seen=train_pairs[:8]; unseen=val_pairs[:24]
-    probes=[
-      "What is a tokenizer?",
-      "Why should raw data be retained before cleaning?",
-      "How do you calculate average speed for 180 kilometres in three hours?",
-      "Why is binary search unsuitable for an unsorted list?",
-      "Explain why plants need water and sunlight.",
-      "What is the difference between a cause and a correlation?",
-      "How would you plan a simple school library database?",
-      "A phone battery drains quickly. What should be investigated?"
-    ]
     rows=[]
-    for group,items in [("seen_training",seen),("unseen_validation",unseen)]:
-      for q,a in items:
-        rows.append({"group":group,"question":q,"reference_answer":a,
-          "greedy":generate(model,tokenizer,q),
-          "sampled":sample_generate(model,tokenizer,q)})
-    for q in probes:
-      rows.append({"group":"cross_domain_probe","question":q,
-        "greedy":generate(model,tokenizer,q),
-        "sampled":sample_generate(model,tokenizer,q)})
-    report={
-      "experiment":"CELM baseline generation diagnostic",
-      "checkpoint":"combined pilot best checkpoint",
-      "architecture":cfg,
-      "tokenizer_vocab_size":tokenizer.get_vocab_size(),
-      "data_safety":{"protected_101_record_test_read":False,"database_written":False,
-        "training_performed":False},
-      "counts":{"seen_training":len(seen),"unseen_validation":len(unseen),"cross_domain":len(probes)},
-      "generation_settings":{"greedy":"argmax","sampling":{"temperature":0.8,"top_k":40,"repetition_penalty":1.15}},
-      "results":rows,
-      "limitations":["Validation questions are not the protected final test set.",
-        "Sampling can improve variety but cannot establish factual correctness.",
-        "This diagnostic does not train or modify model weights."]
-    }
-    (OUT/"celm-generation-diagnostic.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
-    print(json.dumps({"status":"completed","counts":report["counts"],"report":"celm-generation-diagnostic.json"}),flush=True)
+    for domain,question,key in CASES:
+        rows.append({"domain":domain,"question":question,"reference_key_points":key,
+                     "greedy":generate(model,tokenizer,question),
+                     "sampled":sample(model,tokenizer,question)})
+    report={"experiment":"CELM authored unfamiliar-question evaluation",
+            "baseline_run_id":"48621504377","architecture":cfg,
+            "question_count":len(rows),"domains":sorted(set(x[0] for x in CASES)),
+            "questions_authored_for_this_evaluation":True,
+            "training_or_validation_rows_used_as_questions":False,
+            "protected_101_record_test_read":False,
+            "training_performed":False,"database_written":False,
+            "scoring_note":"Reference key points are provided for independent human scoring. Automated lexical overlap is deliberately not treated as factual correctness.",
+            "results":rows}
+    (OUT/"celm-unfamiliar-question-evaluation.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+    print(json.dumps({"status":"completed","questions":len(rows),"domains":report["domains"]}),flush=True)
 
-if __name__=="__main__":
-    main()
+if __name__=="__main__": main()
