@@ -4,7 +4,56 @@ import json, os, random, re
 from pathlib import Path
 import torch
 from tokenizers import Tokenizer
-from train_celm_combined_general_qa import TinyGPT, generate, SEQ_LEN, PAD_ID, EOS_ID
+from torch import nn
+
+# Keep diagnostics self-contained: importing the training entrypoint also imports
+# Supabase, which is unnecessary for a read-only checkpoint evaluation.
+SEQ_LEN, PAD_ID, EOS_ID = 256, 1, 4
+
+class TinyGPT(nn.Module):
+    def __init__(self, vocab_size, seq_len, width=128, layers=2, heads=4):
+        super().__init__()
+        self.token = nn.Embedding(vocab_size, width, padding_idx=PAD_ID)
+        self.position = nn.Embedding(seq_len, width)
+        layer = nn.TransformerEncoderLayer(d_model=width, nhead=heads,
+            dim_feedforward=width*4, dropout=0.1, batch_first=True,
+            norm_first=True, activation="gelu")
+        self.blocks = nn.TransformerEncoder(layer, num_layers=layers, enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(width)
+        self.head = nn.Linear(width, vocab_size, bias=False)
+        self.head.weight = self.token.weight
+        nn.init.normal_(self.token.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.position.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.token.weight[PAD_ID].zero_()
+
+    def forward(self, ids):
+        length = ids.size(1)
+        causal = torch.triu(torch.ones(length, length, device=ids.device, dtype=torch.bool), diagonal=1)
+        padding = ids.eq(PAD_ID)
+        x = self.token(ids) + self.position(torch.arange(length, device=ids.device))
+        return self.head(self.norm(self.blocks(x, mask=causal, src_key_padding_mask=padding)))
+
+def generate(model, tokenizer, question):
+    model.eval()
+    prompt_ids = tokenizer.encode("Question: " + question + "\\nAnswer:").ids[-SEQ_LEN:]
+    generated = list(prompt_ids)
+    ended = False
+    with torch.no_grad():
+        for _ in range(96):
+            context = torch.tensor([generated[-SEQ_LEN:]], dtype=torch.long)
+            logits = model(context)[0, -1]
+            if not torch.isfinite(logits).all():
+                raise RuntimeError("Non-finite logits during greedy generation.")
+            next_id = int(logits.argmax().item())
+            if next_id == EOS_ID:
+                ended = True
+                break
+            generated.append(next_id)
+    continuation = generated[len(prompt_ids):]
+    return {"question": question, "generated_answer": tokenizer.decode(continuation).strip(),
+            "generated_tokens": len(continuation), "ended_with_eos": ended,
+            "unique_token_ratio": len(set(continuation)) / max(1, len(continuation))}
 
 BASELINE = Path(os.getenv("CELM_BASELINE_DIR", "baseline"))
 OUT = Path(os.getenv("CELM_DIAGNOSTIC_OUTPUT_DIR", "diagnostic-output"))
