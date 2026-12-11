@@ -1,60 +1,54 @@
-name: CELM Generation Diagnostic
-
+name: CELM Unfamiliar Question Evaluation
 on:
+  push:
+    branches: [celm-generation-diagnostics]
+    paths:
+      - "experiments/diagnose_celm_generation.py"
+      - ".github/workflows/celm-generation-diagnostic.yml"
   workflow_dispatch:
     inputs:
       baseline_run_id:
-        description: "Successful combined-learning pilot run ID"
+        description: "Preserved successful combined-learning pilot run ID"
         required: true
         default: "48621504377"
-
 permissions:
   contents: read
   actions: read
-
 jobs:
-  diagnose:
+  evaluate:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout diagnostic branch
+      - name: Checkout evaluation branch
         uses: actions/checkout@v4
         with:
           ref: celm-generation-diagnostics
-
       - name: Download preserved baseline checkpoint
         uses: dawidd6/action-download-artifact@v6
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          workflow: ""
-          run_id: ${{ inputs.baseline_run_id }}
+          run_id: ${{ inputs.baseline_run_id || '48621504377' }}
           name: celm-combined-learning-pilot
           path: baseline
           repo: ${{ github.repository }}
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install diagnostic dependencies
+      - name: Install pinned evaluation dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install tokenizers supabase
-
-      - name: Run read-only generation diagnostics
+          python -m pip install tokenizers==0.21.0
+      - name: Run unfamiliar-question evaluation
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CELM_BASELINE_DIR: baseline
           CELM_DIAGNOSTIC_OUTPUT_DIR: diagnostic-output
         run: python experiments/diagnose_celm_generation.py
-
-      - name: Upload diagnostic report
+      - name: Upload evaluation report
         uses: actions/upload-artifact@v4
         with:
-          name: celm-generation-diagnostic
-          path: diagnostic-output/celm-generation-diagnostic.json
+          name: celm-unfamiliar-question-evaluation
+          path: diagnostic-output/celm-unfamiliar-question-evaluation.json
           if-no-files-found: error
           retention-days: 30
