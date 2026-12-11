@@ -174,7 +174,7 @@ def fetch_rows(client, dataset_id: str) -> list[dict]:
             client.schema("celm").from_("training_examples")
             .select("id,dataset_id,text_content,content_hash,pretraining_split,review_status,quality_status,content_type,source_label")
             .eq("dataset_id", dataset_id)
-            .in_("pretraining_split", ["train", "validation"])
+            .eq("pretraining_split", "train")
             .eq("review_status", "approved")
             .eq("quality_status", "passed")
             .order("id")
@@ -266,7 +266,7 @@ def main() -> None:
         },
         "data_safety": {
             "only_approved_quality_passed_rows": True,
-            "train_and_validation_splits_only": True,
+            "training_split_only": True,
             "protected_101_record_test_dataset_read": False,
             "supabase_database_written": False,
             "supabase_rows_modified": False,
