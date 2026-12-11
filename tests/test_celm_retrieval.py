@@ -36,3 +36,5 @@ class RetrievalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# CI trigger: verify the committed retrieval workflow against this test suite.
