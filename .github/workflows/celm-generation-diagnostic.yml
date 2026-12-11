@@ -1,0 +1,60 @@
+name: CELM Generation Diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_run_id:
+        description: "Successful combined-learning pilot run ID"
+        required: true
+        default: "48621504377"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout diagnostic branch
+        uses: actions/checkout@v4
+        with:
+          ref: celm-generation-diagnostics
+
+      - name: Download preserved baseline checkpoint
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          workflow: ""
+          run_id: ${{ inputs.baseline_run_id }}
+          name: celm-combined-learning-pilot
+          path: baseline
+          repo: ${{ github.repository }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install diagnostic dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install tokenizers supabase
+
+      - name: Run read-only generation diagnostics
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_BASELINE_DIR: baseline
+          CELM_DIAGNOSTIC_OUTPUT_DIR: diagnostic-output
+        run: python experiments/diagnose_celm_generation.py
+
+      - name: Upload diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-generation-diagnostic
+          path: diagnostic-output/celm-generation-diagnostic.json
+          if-no-files-found: error
+          retention-days: 30
