@@ -47,7 +47,7 @@ def detect_intent(text: str) -> str:
         return "comparison"
     if re.search(r"\b(calculate|solve|compute|how much is|what is .+ percent of)\b", t):
         return "calculation_or_problem_solving"
-    if re.search(r"\b(how do i|how can i|steps to|guide me|instructions|plan for)\b", t):
+    if re.search(r"\b(how do i|how can|steps to|guide me|instructions|plan for)\b", t):
         return "practical_guidance"
     if re.search(r"\b(why|how does|how do|how is|what causes|explain)\b", t):
         return "explanation"
@@ -83,7 +83,7 @@ def information_requirements(text: str, intent: str) -> list[str]:
     if re.search(r"\b(prevent|reduce|improve|solve|fix|overcome)\w*\b", t):
         add("available methods or solutions", "how the methods work",
             "limitations, risks or practical constraints")
-    if re.search(r"\b(cost|cheap|afford|budget|price)\w*\b", t):
+    if re.search(r"\b(cost|cheap|afford|budget|price|money|spend|expensive)\w*\b", t):
         add("costs and resource requirements", "lower-cost alternatives")
     if intent == "practical_guidance":
         add("prerequisites and resources", "ordered practical steps",
