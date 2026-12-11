@@ -1,0 +1,39 @@
+name: CELM question understanding and planning tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [celm-corpus-retrieval]
+    paths:
+      - "experiments/celm_question_planner.py"
+      - "tests/test_celm_question_planner.py"
+      - ".github/workflows/celm-question-planner.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-question-planner
+  cancel-in-progress: false
+
+jobs:
+  planner-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run question planning tests
+        run: python -m unittest discover -s tests -p "test_celm_question_planner.py" -v
+      - name: Run example planning request
+        run: |
+          python -m experiments.celm_question_planner "How can a farmer improve soil fertility without spending too much money?" --output planner-output/example-plan.json
+      - name: Upload planning example
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-question-planning-example
+          path: planner-output/example-plan.json
+          if-no-files-found: error
+          retention-days: 30
