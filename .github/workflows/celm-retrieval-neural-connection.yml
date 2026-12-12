@@ -9,6 +9,8 @@ on:
       - "experiments/celm_retrieval.py"
       - "experiments/train_celm_combined_general_qa.py"
       - "experiments/train_answer_only_v3.py"
+      - "experiments/train_celm_integrated_retrieval.py"
+      - "experiments/train_celm_retrieval_controller.py"
       - ".github/workflows/celm-retrieval-neural-connection.yml"
 
 permissions:
@@ -38,11 +40,19 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CELM_COMBINED_OUTPUT_DIR: combined-learning-output
         run: python experiments/train_celm_combined_general_qa.py
+      - name: Fine-tune the same CELM model on corpus-derived retrieval decisions
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_BASE_CHECKPOINT: combined-learning-output/celm-combined-best.pt
+          CELM_TOKENIZER_PATH: combined-learning-output/celm-tokenizer.json
+          CELM_INTEGRATED_OUTPUT_DIR: integrated-retrieval-output
+        run: python -m experiments.train_celm_integrated_retrieval
       - name: Connect corpus retrieval to neural generation
         env:
           SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_CHECKPOINT_PATH: combined-learning-output/celm-combined-best.pt
+          CELM_CHECKPOINT_PATH: integrated-retrieval-output/celm-integrated-retrieval.pt
           CELM_RAG_OUTPUT_DIR: retrieval-connected-output
         run: python -m experiments.celm_retrieval_augmented_generation
       - name: Upload training and retrieval-generation reports
@@ -51,6 +61,7 @@ jobs:
           name: celm-retrieval-connected-neural-generation
           path: |
             combined-learning-output/
+            integrated-retrieval-output/
             retrieval-connected-output/
           if-no-files-found: error
           retention-days: 30
