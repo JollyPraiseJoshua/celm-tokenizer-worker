@@ -20,7 +20,7 @@ from tokenizers import Tokenizer
 from experiments.train_answer_only_v3 import TinyGPT, parse_qa
 from experiments.train_celm_retrieval_controller import (
     ControlDataset, build_control_prompt, loss_for, generate,
-    PAD_ID, EOS_ID, SEQ_LEN, IGNORE_ID,
+    PAD_ID, EOS_ID, SEQ_LEN, IGNORE_ID, build_examples,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,8 +84,15 @@ def main():
     if len(train_pairs) < 100 or len(valid_pairs) < 50:
         raise RuntimeError(f"Insufficient approved Q&A: train={len(train_pairs)}, validation={len(valid_pairs)}")
     # Keep the complete approved Q&A training split; validation remains separate.
-    train_examples = make_control_examples(train_pairs)
-    valid_examples = make_control_examples(valid_pairs)
+    corpus_train_examples = make_control_examples(train_pairs)
+    corpus_valid_examples = make_control_examples(valid_pairs)
+    synthetic_train_examples, synthetic_valid_examples = build_examples()
+    # Keep the synthetic retrieval curriculum, but combine it with real approved
+    # corpus-derived control examples in the same model-training stage.
+    train_examples = corpus_train_examples + synthetic_train_examples
+    valid_examples = corpus_valid_examples + synthetic_valid_examples
+    random.Random(SEED).shuffle(train_examples)
+    random.Random(SEED + 1).shuffle(valid_examples)
     tokenizer_path = Path(os.getenv("CELM_TOKENIZER_PATH", "combined-learning-output/celm-tokenizer.json"))
     checkpoint_path = Path(os.getenv("CELM_BASE_CHECKPOINT", "combined-learning-output/celm-combined-best.pt"))
     if not tokenizer_path.is_file() or not checkpoint_path.is_file():
@@ -147,17 +154,17 @@ def main():
         "experiment": "CELM corpus-integrated retrieval-control fine-tuning",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "base_model_training": "Same TinyGPT checkpoint previously trained on approved general corpus and Q&A corpus.",
-        "retrieval_supervision": "SEARCH/ANSWER examples generated from approved Q&A train rows; validation generated only from approved Q&A validation rows.",
+        "retrieval_supervision": "Combined approved-corpus Q&A-derived SEARCH/ANSWER examples plus the existing synthetic retrieval curriculum; train and validation splits remain separate.",
         "approved_qa_rows_read": {"train_raw": train_rows, "validation_raw": valid_rows},
         "qa_pairs_used": {"train": len(train_pairs), "validation": len(valid_pairs)},
-        "control_examples": {"train": len(train_data), "validation": len(valid_data)},
+        "control_examples": {"train": len(train_data), "validation": len(valid_data), "corpus_derived_train": len(corpus_train_examples), "corpus_derived_validation": len(corpus_valid_examples), "synthetic_train": len(synthetic_train_examples), "synthetic_validation": len(synthetic_valid_examples)},
         "initial_validation_loss": initial, "best_validation_loss": best,
         "epochs": EPOCHS, "generation_diagnostics": {"examples": len(diagnostics),
             "valid_action_format_rate": valid_rate, "action_accuracy": action_accuracy,
             "results": diagnostics},
         "data_safety": {"protected_final_test_set_read": False, "supabase_written": False,
             "original_corpus_rows_modified": False},
-        "limitations": ["SEARCH targets use the question as the initial information need; later rounds must refine queries from retrieved evidence.",
+        "limitations": ["SEARCH targets use the question as the initial information need; later rounds must refine queries from retrieved evidence.", "General-corpus knowledge is retained through the base checkpoint trained before this retrieval-control stage.",
             "This measures protocol learning, not factual reasoning or reliable evidence sufficiency.",
             "Human review and live retrieval tests remain necessary."]
     }
