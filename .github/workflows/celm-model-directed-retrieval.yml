@@ -6,6 +6,7 @@ on:
     branches: [celm-retrieval-neural-connection]
     paths:
       - "experiments/celm_model_directed_retrieval.py"
+      - "experiments/train_celm_retrieval_controller.py"
       - "experiments/celm_retrieval.py"
       - "experiments/train_celm_combined_general_qa.py"
       - "experiments/train_answer_only_v3.py"
@@ -38,11 +39,18 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CELM_COMBINED_OUTPUT_DIR: combined-learning-output
         run: python experiments/train_celm_combined_general_qa.py
+      - name: Train CELM retrieval controller
+        env:
+          CELM_BASE_CHECKPOINT: combined-learning-output/celm-combined-best.pt
+          CELM_TOKENIZER_PATH: combined-learning-output/celm-tokenizer.json
+          CELM_CONTROL_OUTPUT_DIR: retrieval-control-output
+          CELM_CONTROL_EPOCHS: "12"
+        run: python -m experiments.train_celm_retrieval_controller
       - name: Test neural-network-directed retrieval decisions
         env:
           SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_CHECKPOINT_PATH: combined-learning-output/celm-combined-best.pt
+          CELM_CHECKPOINT_PATH: retrieval-control-output/celm-retrieval-controller.pt
           CELM_MODEL_RETRIEVAL_OUTPUT_DIR: model-directed-retrieval-output
         run: python -m experiments.celm_model_directed_retrieval
       - name: Upload model-directed retrieval diagnostic
@@ -52,5 +60,6 @@ jobs:
           path: |
             combined-learning-output/
             model-directed-retrieval-output/
+            retrieval-control-output/
           if-no-files-found: error
           retention-days: 30
