@@ -103,15 +103,12 @@ def run_question(model, tokenizer, seq_len, index, question: str) -> dict:
             f"[{i + 1}] {item['text'][:900]}" for i, item in enumerate(evidence)
         ) or "No evidence retrieved yet."
         prompt = (
-            "You control a knowledge retrieval tool. Decide what to do next.\n"
-            "Return exactly one line in one of these formats:\n"
-            "SEARCH: a focused search query\n"
-            "ANSWER: a direct answer using the available evidence\n"
-            "Choose SEARCH when more evidence is needed. Choose ANSWER only when "
-            "the evidence is sufficient. Do not let the tool choose the query for you.\n"
-            f"User question: {question}\n"
-            f"Evidence gathered so far:\n{evidence_text}\n"
-            "Your next action:"
+            "You decide the next retrieval action for a question.\n"
+            "Return exactly one line: SEARCH: focused query OR ANSWER: evidence is sufficient.\n"
+            "Search if evidence is absent, incomplete, or does not support the answer. "
+            "Answer only when the evidence directly supports the requested information. "
+            "Do not invent facts. The search query must target the missing information.\n"
+            f"Question: {question}\nEvidence:\n{evidence_text}\nNext action:"
         )
         raw = generate(model, tokenizer, seq_len, prompt, MAX_ACTION_TOKENS)
         parsed = parse_action(raw)
@@ -178,7 +175,7 @@ def main():
     tokenizer_path.write_bytes(client.storage.from_(BUCKET).download(TOKENIZER_PATH))
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     checkpoint_path = Path(os.getenv(
-        "CELM_CHECKPOINT_PATH", "combined-learning-output/celm-combined-best.pt"
+        "CELM_CHECKPOINT_PATH", "retrieval-control-output/celm-retrieval-controller.pt"
     ))
     if not checkpoint_path.is_file():
         raise RuntimeError(f"Checkpoint not found: {checkpoint_path}")
