@@ -15,10 +15,10 @@ from tokenizers.trainers import BpeTrainer
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
-VIEW = "tokenizer_training_corpus_v1"
-VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.1-dev")
-EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "22682"))
-EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "6946012"))
+VIEW = "tokenizer_training_corpus_v2"
+VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.2")
+EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "33484"))
+EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "14310962"))
 VOCAB_SIZE = int(os.getenv("CELM_VOCAB_SIZE", "32000"))
 MIN_FREQ = int(os.getenv("CELM_MIN_FREQUENCY", "2"))
 PAGE_SIZE = int(os.getenv("CELM_PAGE_SIZE", "1000"))
