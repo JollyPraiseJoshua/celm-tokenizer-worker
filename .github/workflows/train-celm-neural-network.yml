@@ -36,12 +36,12 @@ jobs:
       - name: Install CELM dependencies
         run: python -m pip install -r requirements-lm.txt
 
-      - name: Download verified tokenizer from Run 7
+      - name: Download tokenizer v0.3 from successful Run 13
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p tokenizer-artifact
-          gh run download 49538021240 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
           test -s tokenizer-artifact/training-report.json
 
@@ -53,9 +53,10 @@ jobs:
           p = "tokenizer-artifact/celm-tokenizer.json"
           t = Tokenizer.from_file(p)
           report = json.load(open("tokenizer-artifact/training-report.json", encoding="utf-8"))
-          assert t.get_vocab_size() == 21095, t.get_vocab_size()
-          assert report["corpus_integrity"]["record_count"] == 33484
-          assert report["corpus_integrity"]["character_count"] == 14370945
+          assert t.get_vocab_size() == 32000, t.get_vocab_size()
+          assert report["tokenizer_version"] == "celm-byte-bpe-0.3"
+assert report["corpus_integrity"]["record_count"] == 34075
+          assert report["corpus_integrity"]["character_count"] == 22436836
           assert report["tokenizer"]["round_trip_passed"] is True
           print("Tokenizer verified:", t.get_vocab_size(), "tokens")
           PY
@@ -64,11 +65,9 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_EXPECTED_TRAIN_RECORDS: "33484"
-          CELM_EXPECTED_TRAIN_CHARS: "14370945"
-          CELM_EXPECTED_VALIDATION_RECORDS: "3741"
-          CELM_EXPECTED_VALIDATION_CHARS: "1652789"
-          CELM_EXPECTED_VOCAB_SIZE: "21095"
+          CELM_EXPECTED_TRAIN_RECORDS: "37816"
+          CELM_EXPECTED_TRAIN_CHARS: "24089625"
+          CELM_EXPECTED_VOCAB_SIZE: "32000"
           CELM_SEQUENCE_LENGTH: "128"
           CELM_BATCH_SIZE: "16"
           CELM_EPOCHS: "1"

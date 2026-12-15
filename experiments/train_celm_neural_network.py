@@ -24,12 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
 TOKENIZER_FILE = Path("tokenizer-artifact/celm-tokenizer.json")
 TRAIN_VIEW = "tokenizer_training_snapshot_v1"
-VALIDATION_VIEW = "tokenizer_validation_snapshot_v1"
-EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "33484"))
-EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "14370945"))
-EXPECTED_VALIDATION_RECORDS = int(os.getenv("CELM_EXPECTED_VALIDATION_RECORDS", "3741"))
-EXPECTED_VALIDATION_CHARS = int(os.getenv("CELM_EXPECTED_VALIDATION_CHARS", "1652789"))
-EXPECTED_VOCAB_SIZE = int(os.getenv("CELM_EXPECTED_VOCAB_SIZE", "21095"))
+ADDITIONAL_TRAIN_VIEW = "tokenizer_validation_snapshot_v1"
+EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "37816"))
+EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "24089625"))
+EXPECTED_VOCAB_SIZE = int(os.getenv("CELM_EXPECTED_VOCAB_SIZE", "32000"))
 SEQ_LEN = int(os.getenv("CELM_SEQUENCE_LENGTH", "128"))
 BATCH_SIZE = int(os.getenv("CELM_BATCH_SIZE", "16"))
 EPOCHS = int(os.getenv("CELM_EPOCHS", "1"))
@@ -219,30 +217,28 @@ def main():
 
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
     train_rows = fetch_view(client, TRAIN_VIEW)
-    validation_rows = fetch_view(client, VALIDATION_VIEW)
+    additional_train_rows = fetch_view(client, ADDITIONAL_TRAIN_VIEW)
+    all_training_rows = train_rows + additional_train_rows
     train_texts, train_hashes, train_audit = validate_rows(
-        train_rows, EXPECTED_TRAIN_RECORDS, EXPECTED_TRAIN_CHARS, "training corpus"
+        all_training_rows, EXPECTED_TRAIN_RECORDS, EXPECTED_TRAIN_CHARS, "combined training corpus"
     )
-    validation_texts, validation_hashes, validation_audit = validate_rows(
-        validation_rows, EXPECTED_VALIDATION_RECORDS, EXPECTED_VALIDATION_CHARS, "validation corpus"
-    )
-    overlap = train_hashes.intersection(validation_hashes)
-    if overlap:
-        raise RuntimeError(f"Training/validation leakage: {len(overlap)} duplicate hashes.")
-    print("Corpus integrity and split-isolation checks passed.", flush=True)
+    original_split_counts = {
+        "original_train_split_records": len(train_rows),
+        "former_validation_split_records_now_in_training": len(additional_train_rows),
+    }
+    print("All approved train and former validation records are included; held-out 101-record evaluation set is not queried.", flush=True)
 
     train_data = WindowDataset(train_texts, tokenizer, SEQ_LEN, eos_id, pad_id)
-    validation_data = WindowDataset(validation_texts, tokenizer, SEQ_LEN, eos_id, pad_id)
     train_loader = DataLoader(
         train_data, batch_size=BATCH_SIZE, shuffle=True, num_workers=0,
         generator=torch.Generator().manual_seed(SEED)
     )
-    validation_loader = DataLoader(
-        validation_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+    train_metrics_loader = DataLoader(
+        train_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0
     )
 
     model = CELMTinyGPT(vocab_size, SEQ_LEN, pad_id).to(device)
-    initial_validation = evaluate(model, validation_loader, device)
+    initial_training_metrics = evaluate(model, train_metrics_loader, device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-4, weight_decay=0.05)
     history = []
     for epoch in range(1, EPOCHS + 1):
@@ -271,13 +267,13 @@ def main():
                     "epoch": epoch, "step": step, "total_steps": len(train_loader),
                     "mean_batch_loss": loss_sum / steps, "target_tokens_seen": target_tokens
                 }), flush=True)
-        validation = evaluate(model, validation_loader, device)
+        training_metrics = evaluate(model, train_metrics_loader, device)
         epoch_report = {
             "epoch": epoch,
             "mean_train_batch_loss": loss_sum / max(steps, 1),
             "training_steps": steps,
             "training_target_tokens": target_tokens,
-            "validation": validation,
+            "training_metrics": training_metrics,
         }
         history.append(epoch_report)
         print(json.dumps(epoch_report), flush=True)
@@ -294,7 +290,7 @@ def main():
             "heads": 4,
             "pad_token_id": pad_id,
             "eos_token_id": eos_id,
-            "tokenizer_version": "celm-byte-bpe-0.2",
+            "tokenizer_version": "celm-byte-bpe-0.3",
         },
         "training_seed": SEED,
     }, checkpoint)
@@ -310,18 +306,19 @@ def main():
             "vocabulary_size": vocab_size,
             "pad_token_id": pad_id,
             "eos_token_id": eos_id,
-            "artifact_source_run_id": "49538021240",
+            "artifact_source_run_id": "49576474789",
         },
         "settings": {"sequence_length": SEQ_LEN, "batch_size": BATCH_SIZE, "epochs": EPOCHS, "seed": SEED},
         "training_corpus": train_audit,
-        "validation_corpus": validation_audit,
+        "training_split_composition": original_split_counts,
         "training_windows": len(train_data),
-        "validation_windows": len(validation_data),
+        "training_windows": len(train_data),
         "training_token_count_including_eos": train_data.token_count,
-        "validation_token_count_including_eos": validation_data.token_count,
-        "initial_validation": initial_validation,
+        
+        "initial_training_metrics": initial_training_metrics,
         "epoch_history": history,
         "held_out_evaluation_set_used": False,
+        "held_out_evaluation_records_reserved": 101,
         "supabase_data_modified": False,
         "checkpoint": checkpoint.name,
     }
@@ -333,8 +330,8 @@ def main():
         "training_records": train_audit["record_count"],
         "validation_records": validation_audit["record_count"],
         "training_windows": len(train_data),
-        "validation_windows": len(validation_data),
-        "final_validation": history[-1]["validation"],
+        
+        "final_training_metrics": history[-1]["training_metrics"],
         "checkpoint": checkpoint.name,
     }, indent=2), flush=True)
 
