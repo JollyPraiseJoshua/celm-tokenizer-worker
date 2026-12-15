@@ -52,8 +52,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CELM_TOKENIZER_VERSION: celm-byte-bpe-0.3
-          CELM_EXPECTED_RECORDS: "33875"
-          CELM_EXPECTED_CHARACTERS: "22206614"
+          CELM_EXPECTED_RECORDS: "34075"
+          CELM_EXPECTED_CHARACTERS: "22436836"
           CELM_VOCAB_SIZE: ${{ inputs.vocab_size || '32000' }}
           CELM_MIN_FREQUENCY: ${{ inputs.min_frequency || '2' }}
           CELM_PAGE_SIZE: "1000"
