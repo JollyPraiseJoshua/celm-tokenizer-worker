@@ -1,0 +1,65 @@
+name: Test CELM neural-network retrieval ability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/test_celm_retrieval_ability.py"
+      - ".github/workflows/test-celm-retrieval-ability.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: celm-retrieval-ability-test
+  cancel-in-progress: false
+
+jobs:
+  retrieval-ability-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+
+      - name: Download exact trained tokenizer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+
+      - name: Download exact trained neural-network checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          test -s neural-network-artifact/celm-neural-network.pt
+
+      - name: Probe neural network retrieval decisions
+        env:
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_CHECKPOINT: neural-network-artifact/celm-neural-network.pt
+        run: python experiments/test_celm_retrieval_ability.py
+
+      - name: Upload retrieval-ability report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-retrieval-ability-report
+          path: celm-retrieval-ability-report.json
+          if-no-files-found: error
+          retention-days: 30
