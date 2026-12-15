@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""CELM inference pipeline with evidence-gated internal and web retrieval.
+"""CELM neural-network-directed retrieval and evidence evaluation.
+
+The neural network is the sole authority for deciding what to retrieve,
+whether to retrieve more, and whether the available evidence supports an answer.
+This runner only executes validated retrieval requests and returns their results.
 
 Required environment:
   CELM_CHECKPOINT=path/to/celm-neural-network.pt
@@ -12,17 +16,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "experiments"))
 
 import torch
 from tokenizers import Tokenizer
-
 from train_celm_neural_network import CELMTinyGPT
 
 
@@ -33,7 +38,25 @@ def required(name: str) -> str:
     return value
 
 
+def parse_model_action(raw: str) -> dict[str, Any]:
+    """Parse only a JSON action explicitly emitted by the neural network."""
+    text = raw.strip()
+    candidates = [text]
+    match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+    if match:
+        candidates.append(match.group(0))
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(value, dict) and isinstance(value.get("action"), str):
+            return value
+    raise ValueError("The neural network did not emit a valid JSON retrieval action.")
+
+
 class RetrievalClient:
+    """Executes requests; contains no evidence-sufficiency policy."""
     def __init__(self):
         self.url = required("CELM_RETRIEVAL_URL")
         self.api_key = required("SUPABASE_ANON_KEY")
@@ -59,54 +82,68 @@ class RetrievalClient:
             raise RuntimeError(f"CELM retrieval action failed: {result}")
         return result
 
-    def gather(self, question: str) -> dict:
-        internal = self.call({"action": "search_internal", "query": question})
-        internal_results = internal.get("results") or []
-        best = max((float(x.get("relevance", 0)) for x in internal_results), default=0.0)
-        # This is a conservative lexical sufficiency heuristic, not a semantic verifier.
-        sufficient = len(internal_results) >= 2 and best >= 0.5
-        evidence = []
-        citations = []
-        for item in internal_results[:5]:
-            content = str(item.get("content") or "").strip()
-            if content:
-                evidence.append(content[:1400])
-                citations.append({
-                    "type": "internal",
-                    "id": item.get("id"),
-                    "title": item.get("title") or "CELM training corpus",
-                })
+    def execute(self, action: dict[str, Any]) -> list[dict[str, Any]]:
+        kind = action["action"]
+        returned: list[dict[str, Any]] = []
+        if kind == "search_internal":
+            queries = action.get("queries", [])
+            if isinstance(queries, str):
+                queries = [queries]
+            if not isinstance(queries, list) or not queries:
+                raise ValueError("search_internal requires one or more queries.")
+            for query in queries[:3]:
+                if not isinstance(query, str) or len(query.strip()) < 2:
+                    continue
+                result = self.call({"action": "search_internal", "query": query.strip()})
+                for item in result.get("results", [])[:8]:
+                    returned.append({
+                        "kind": "internal",
+                        "id": str(item.get("id") or ""),
+                        "title": str(item.get("title") or "Internal corpus record"),
+                        "content": str(item.get("content") or "")[:1400],
+                    })
+            return returned
 
-        web_diagnostics = None
-        if not sufficient:
-            web = self.call({"action": "search_web", "query": question})
-            web_diagnostics = web.get("diagnostics")
-            for item in (web.get("results") or [])[:4]:
+        if kind == "search_web":
+            query = action.get("query")
+            if not isinstance(query, str) or len(query.strip()) < 2:
+                raise ValueError("search_web requires a specific query.")
+            result = self.call({"action": "search_web", "query": query.strip()})
+            for index, item in enumerate(result.get("results", [])[:8], start=1):
                 url = item.get("url") or item.get("link") or item.get("source_url")
                 if isinstance(url, dict):
                     url = url.get("uri")
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")):
                     continue
-                page = self.call({"action": "read_webpage", "url": url})
-                page_text = str(page.get("content") or "").strip()
-                if page_text:
-                    evidence.append(page_text[:3500])
-                    citations.append({
-                        "type": "web",
-                        "title": page.get("title") or item.get("title") or "Web source",
-                        "url": page.get("url") or url,
-                    })
+                returned.append({
+                    "kind": "web_search_result",
+                    "id": f"WEB{index}",
+                    "title": str(item.get("title") or "Search result")[:250],
+                    "url": url,
+                    "content": str(item.get("snippet") or item.get("description") or "")[:1000],
+                })
+            return returned
 
-        return {
-            "internal_result_count": len(internal_results),
-            "internal_best_lexical_relevance": best,
-            "internal_sufficiency_heuristic": sufficient,
-            "web_search_used": not sufficient,
-            "web_diagnostics": web_diagnostics,
-            "evidence": evidence[:8],
-            "citations": citations[:8],
-            "evidence_available": bool(evidence),
-        }
+        if kind == "read_webpage":
+            urls = action.get("urls", [])
+            if isinstance(urls, str):
+                urls = [urls]
+            if not isinstance(urls, list) or not urls:
+                raise ValueError("read_webpage requires one or more URLs.")
+            for url in urls[:4]:
+                if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                    continue
+                page = self.call({"action": "read_webpage", "url": url})
+                returned.append({
+                    "kind": "web",
+                    "id": "PAGE" + str(len(returned) + 1),
+                    "title": str(page.get("title") or "Retrieved webpage")[:250],
+                    "url": str(page.get("url") or url),
+                    "content": str(page.get("content") or "")[:5000],
+                })
+            return returned
+
+        raise ValueError(f"Unsupported neural-network retrieval action: {kind}")
 
 
 class CELMChat:
@@ -127,65 +164,146 @@ class CELMChat:
         )
         self.model.load_state_dict(checkpoint["state_dict"])
         self.model.eval()
-        self.pad_id = int(config["pad_token_id"])
         self.eos_id = int(config["eos_token_id"])
         self.max_context = int(config["sequence_length"])
 
     @torch.no_grad()
-    def generate(self, prompt: str, max_new_tokens: int = 120) -> str:
+    def generate(self, prompt: str, max_new_tokens: int = 110) -> str:
         ids = self.tokenizer.encode(prompt).ids
         if not ids:
             raise RuntimeError("Prompt produced no tokens.")
-        output = list(ids[-self.max_context:])
+        prefix = ids[-self.max_context:]
+        output = list(prefix)
         for _ in range(max_new_tokens):
-            context = output[-self.max_context:]
-            x = torch.tensor([context], dtype=torch.long)
+            x = torch.tensor([output[-self.max_context:]], dtype=torch.long)
             logits = self.model(x)[0, -1]
-            # Greedy decoding is deterministic and avoids unsupported claims of sampling quality.
             next_id = int(torch.argmax(logits).item())
             if next_id == self.eos_id:
                 break
             output.append(next_id)
-        continuation = output[len(ids[-self.max_context:]):]
-        return self.tokenizer.decode(continuation).strip()
+        return self.tokenizer.decode(output[len(prefix):]).strip()
+
+    def decide(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+        # Keep the control prompt compact because this first checkpoint has a 128-token context.
+        compact = [{
+            "id": item["id"], "kind": item["kind"],
+            "title": item["title"], "content": item["content"][:420],
+            **({"url": item["url"]} if item.get("url") else {}),
+        } for item in evidence[-4:]]
+        prompt = (
+            "CELM RESEARCH CONTROLLER. Output one JSON object only.\n"
+            "Choose exactly one action: search_internal, search_web, read_webpage, answer, insufficient.\n"
+            "You decide whether evidence is sufficient. The executor only follows your request.\n"
+            "For search_internal: {\"action\":\"search_internal\",\"queries\":[...]}\n"
+            "For search_web: {\"action\":\"search_web\",\"query\":\"...\"}\n"
+            "For read_webpage: {\"action\":\"read_webpage\",\"urls\":[...]}\n"
+            "For answer: {\"action\":\"answer\",\"answer\":\"...\",\"citation_ids\":[...]}\n"
+            "For insufficient: {\"action\":\"insufficient\",\"reason\":\"...\"}\n"
+            "Do not claim evidence you have not seen. Ask for missing facts before answering.\n"
+            "QUESTION: " + question[:260] + "\n"
+            "RETRIEVED EVIDENCE: " + json.dumps(compact, ensure_ascii=False)[:1050] + "\n"
+            "YOUR NEXT ACTION JSON:"
+        )
+        raw = self.generate(prompt, max_new_tokens=105)
+        return parse_model_action(raw)
 
 
-def answer(question: str, max_new_tokens: int = 120) -> dict:
+def answer(question: str, max_actions: int = 6) -> dict:
     question = question.strip()
     if not question:
         raise ValueError("Question is required.")
-    retrieval = RetrievalClient().gather(question)
-    if not retrieval["evidence_available"]:
-        return {
-            "answer": "I could not retrieve enough evidence to answer this question reliably.",
-            "status": "insufficient_evidence",
-            "retrieval": {k: v for k, v in retrieval.items() if k != "evidence"},
-            "citations": [],
-        }
+    if not 1 <= max_actions <= 10:
+        raise ValueError("max_actions must be between 1 and 10.")
 
-    evidence_text = "\n\n".join(retrieval["evidence"])
-    prompt = (
-        "Evidence: " + evidence_text + "\n"
-        "Question: " + question + "\n"
-        "Answer using the evidence above. If the evidence does not support a claim, "
-        "say what is unknown. Do not invent facts. Give a clear, direct answer.\n"
-        "Answer:"
-    )
     model = CELMChat()
-    generated = model.generate(prompt, max_new_tokens=max_new_tokens)
+    retrieval = RetrievalClient()
+    evidence: list[dict[str, Any]] = []
+    action_log: list[dict[str, Any]] = []
+
+    for turn in range(max_actions):
+        try:
+            decision = model.decide(question, evidence)
+        except Exception as exc:
+            return {
+                "answer": "CELM could not safely determine its next research action. No sufficiency decision was substituted by retrieval code.",
+                "status": "controller_action_invalid",
+                "controller_error": str(exc),
+                "actions_completed": action_log,
+                "citations": [],
+                "warning": "This checkpoint has not yet been instruction-tuned or validated for reliable structured control output.",
+            }
+
+        kind = decision.get("action")
+        action_log.append({"turn": turn + 1, "neural_network_action": kind})
+
+        if kind == "answer":
+            answer_text = decision.get("answer")
+            if not isinstance(answer_text, str) or not answer_text.strip():
+                return {
+                    "answer": "CELM's controller selected answer but did not provide a valid answer.",
+                    "status": "invalid_model_answer",
+                    "actions_completed": action_log,
+                    "citations": [],
+                }
+            cited_ids = decision.get("citation_ids", [])
+            if not isinstance(cited_ids, list):
+                cited_ids = []
+            selected = [item for item in evidence if item["id"] in cited_ids]
+            citations = [{
+                "type": "internal" if item["kind"] == "internal" else "web",
+                "id": item["id"], "title": item["title"],
+                **({"url": item["url"]} if item.get("url") else {}),
+            } for item in selected]
+            return {
+                "answer": answer_text.strip(),
+                "status": "neural_network_judged_sufficient",
+                "actions_completed": action_log,
+                "citations": citations,
+                "warning": "Experimental checkpoint: controller decisions and generated answers are not yet validated for reliability.",
+            }
+
+        if kind == "insufficient":
+            return {
+                "answer": "CELM determined that the retrieved information is not sufficient for a reliable answer. " + str(decision.get("reason") or ""),
+                "status": "neural_network_judged_insufficient",
+                "actions_completed": action_log,
+                "citations": [],
+            }
+
+        try:
+            new_items = retrieval.execute(decision)
+        except Exception as exc:
+            action_log[-1]["execution_error"] = str(exc)
+            # Return the retrieval failure to the network on the next turn; do not make a sufficiency decision here.
+            evidence.append({
+                "kind": "executor_error", "id": "ERROR" + str(turn + 1),
+                "title": "Retrieval execution error", "content": str(exc)[:500],
+            })
+            continue
+
+        existing = {(item["kind"], item.get("id"), item.get("url")) for item in evidence}
+        for item in new_items:
+            key = (item["kind"], item.get("id"), item.get("url"))
+            if key not in existing:
+                item["id"] = "E" + str(len(evidence) + 1)
+                evidence.append(item)
+                existing.add(key)
+        action_log[-1]["results_returned"] = len(new_items)
+
     return {
-        "answer": generated or "The model did not generate a usable answer.",
-        "status": "generated_with_retrieved_evidence" if generated else "generation_empty",
-        "retrieval": {k: v for k, v in retrieval.items() if k != "evidence"},
-        "citations": retrieval["citations"],
-        "warning": "CELM is an early experimental model; generated answers require evaluation and may be inaccurate.",
+        "answer": "CELM's neural network used its research-action limit without issuing a final answer. More evidence or another research cycle is required.",
+        "status": "neural_network_research_limit_reached",
+        "actions_completed": action_log,
+        "evidence_returned": len(evidence),
+        "citations": [],
+        "warning": "The executor did not make a sufficiency decision. Increase the action limit or improve the controller model after evaluation.",
     }
 
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Ask CELM with evidence-gated retrieval.")
+    parser = argparse.ArgumentParser(description="Ask CELM using neural-network-directed research.")
     parser.add_argument("question")
-    parser.add_argument("--max-new-tokens", type=int, default=120)
+    parser.add_argument("--max-actions", type=int, default=6)
     args = parser.parse_args()
-    print(json.dumps(answer(args.question, args.max_new_tokens), ensure_ascii=False, indent=2))
+    print(json.dumps(answer(args.question, args.max_actions), ensure_ascii=False, indent=2))
