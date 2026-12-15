@@ -60,3 +60,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Test-only probe suite; never reads or modifies the held-out evaluation dataset.
