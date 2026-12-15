@@ -165,9 +165,9 @@ def answer(question: str, max_new_tokens: int = 120) -> dict:
 
     evidence_text = "\n\n".join(retrieval["evidence"])
     prompt = (
-        "Question: " + question + "\n"
         "Evidence: " + evidence_text + "\n"
-        "Answer the question using the evidence. If the evidence does not support a claim, "
+        "Question: " + question + "\n"
+        "Answer using the evidence above. If the evidence does not support a claim, "
         "say what is unknown. Do not invent facts. Give a clear, direct answer.\n"
         "Answer:"
     )
