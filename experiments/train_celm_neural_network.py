@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Train the first CELM neural-network model on the complete approved corpus."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import sys
+import unicodedata
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+from supabase import create_client
+from tokenizers import Tokenizer
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
+TOKENIZER_FILE = Path("tokenizer-artifact/celm-tokenizer.json")
+TRAIN_VIEW = "tokenizer_training_corpus_v2"
+VALIDATION_VIEW = "tokenizer_validation_corpus_v1"
+EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "33484"))
+EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "14370945"))
+EXPECTED_VALIDATION_RECORDS = int(os.getenv("CELM_EXPECTED_VALIDATION_RECORDS", "3741"))
+EXPECTED_VALIDATION_CHARS = int(os.getenv("CELM_EXPECTED_VALIDATION_CHARS", "1652789"))
+EXPECTED_VOCAB_SIZE = int(os.getenv("CELM_EXPECTED_VOCAB_SIZE", "21095"))
+SEQ_LEN = int(os.getenv("CELM_SEQUENCE_LENGTH", "128"))
+BATCH_SIZE = int(os.getenv("CELM_BATCH_SIZE", "16"))
+EPOCHS = int(os.getenv("CELM_EPOCHS", "1"))
+SEED = 20261215
+IGNORE_ID = -100
+
+
+def required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+def normalized_hash(text: str) -> str:
+    normalized = unicodedata.normalize(
+        "NFC", re.sub(r"[ \t\n\r\f\v]+", " ", text.strip(" "))
+    )
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def fetch_view(client, view: str) -> list[dict]:
+    rows: list[dict] = []
+    offset = 0
+    page_size = 1000
+    while True:
+        response = (
+            client.schema("celm")
+            .from_(view)
+            .select("training_example_id,dataset_id,text_content,content_hash,char_count")
+            .order("content_hash")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+        page = response.data or []
+        rows.extend(page)
+        print(f"{view}: fetched {len(rows):,} records", flush=True)
+        if len(page) < page_size:
+            break
+        offset += len(page)
+    return rows
+
+
+def validate_rows(rows: list[dict], expected_count: int, expected_chars: int, label: str):
+    hashes: set[str] = set()
+    chars = 0
+    dataset_counts: Counter[str] = Counter()
+    texts: list[str] = []
+    for row in rows:
+        text = row.get("text_content")
+        digest = row.get("content_hash")
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError(f"{label}: empty or invalid text at {row.get('training_example_id')}")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise RuntimeError(f"{label}: malformed SHA-256 at {row.get('training_example_id')}")
+        if normalized_hash(text) != digest:
+            raise RuntimeError(f"{label}: canonical hash mismatch at {row.get('training_example_id')}")
+        if digest in hashes:
+            raise RuntimeError(f"{label}: duplicate canonical hash {digest}")
+        if row.get("char_count") != len(text):
+            raise RuntimeError(f"{label}: character count mismatch at {row.get('training_example_id')}")
+        hashes.add(digest)
+        chars += len(text)
+        dataset_counts[str(row.get("dataset_id"))] += 1
+        texts.append(text)
+    if len(rows) != expected_count:
+        raise RuntimeError(f"{label}: record count {len(rows)} != expected {expected_count}")
+    if chars != expected_chars:
+        raise RuntimeError(f"{label}: character count {chars} != expected {expected_chars}")
+    return texts, hashes, {
+        "record_count": len(rows),
+        "character_count": chars,
+        "unique_hash_count": len(hashes),
+        "records_by_dataset_id": dict(dataset_counts),
+    }
+
+
+class WindowDataset(Dataset):
+    def __init__(self, texts: list[str], tokenizer: Tokenizer, seq_len: int, eos_id: int, pad_id: int):
+        self.examples: list[tuple[torch.Tensor, torch.Tensor]] = []
+        self.token_count = 0
+        for text in texts:
+            ids = tokenizer.encode(text).ids + [eos_id]
+            self.token_count += len(ids)
+            for start in range(0, len(ids) - 1, seq_len):
+                chunk = ids[start : start + seq_len + 1]
+                if len(chunk) < 2:
+                    continue
+                x_ids = chunk[:-1]
+                y_ids = chunk[1:]
+                valid = len(x_ids)
+                if valid < seq_len:
+                    x_ids = x_ids + [pad_id] * (seq_len - valid)
+                    y_ids = y_ids + [IGNORE_ID] * (seq_len - valid)
+                self.examples.append((
+                    torch.tensor(x_ids, dtype=torch.long),
+                    torch.tensor(y_ids, dtype=torch.long),
+                ))
+        if not self.examples:
+            raise RuntimeError("Tokenization produced no usable next-token windows.")
+
+    def __len__(self):
+        return len(self.examples)
+
+    def __getitem__(self, index):
+        return self.examples[index]
+
+
+class CELMTinyGPT(nn.Module):
+    def __init__(self, vocab_size: int, seq_len: int, pad_id: int, width: int = 128, layers: int = 2, heads: int = 4):
+        super().__init__()
+        self.pad_id = pad_id
+        self.token = nn.Embedding(vocab_size, width, padding_idx=pad_id)
+        self.position = nn.Embedding(seq_len, width)
+        block = nn.TransformerEncoderLayer(
+            d_model=width, nhead=heads, dim_feedforward=width * 4,
+            dropout=0.1, batch_first=True, norm_first=True, activation="gelu"
+        )
+        self.blocks = nn.TransformerEncoder(block, num_layers=layers, enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(width)
+        self.head = nn.Linear(width, vocab_size, bias=False)
+        self.head.weight = self.token.weight
+        self.seq_len = seq_len
+        nn.init.normal_(self.token.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.position.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.token.weight[pad_id].zero_()
+
+    def forward(self, ids):
+        length = ids.size(1)
+        causal_mask = torch.triu(
+            torch.ones(length, length, device=ids.device, dtype=torch.bool), diagonal=1
+        )
+        padding_mask = ids.eq(self.pad_id)
+        positions = torch.arange(length, device=ids.device)
+        hidden = self.token(ids) + self.position(positions)
+        hidden = self.blocks(hidden, mask=causal_mask, src_key_padding_mask=padding_mask)
+        return self.head(self.norm(hidden))
+
+
+def evaluate(model, loader, device):
+    model.eval()
+    total_loss = 0.0
+    target_tokens = 0
+    with torch.no_grad():
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            logits = model(x)
+            loss = nn.functional.cross_entropy(
+                logits.reshape(-1, logits.size(-1)),
+                y.reshape(-1),
+                ignore_index=IGNORE_ID,
+                reduction="sum",
+            )
+            total_loss += float(loss.item())
+            target_tokens += int(y.ne(IGNORE_ID).sum().item())
+    if target_tokens == 0:
+        raise RuntimeError("Validation has no target tokens.")
+    mean_loss = total_loss / target_tokens
+    return {
+        "loss_per_token": mean_loss,
+        "perplexity": math.exp(mean_loss) if mean_loss < 80 else None,
+        "target_tokens": target_tokens,
+    }
+
+
+def main():
+    if min(SEQ_LEN, BATCH_SIZE, EPOCHS) < 1:
+        raise RuntimeError("Sequence length, batch size, and epochs must be positive.")
+    if not TOKENIZER_FILE.is_file():
+        raise RuntimeError(f"Missing verified tokenizer artifact: {TOKENIZER_FILE}")
+
+    random.seed(SEED)
+    torch.manual_seed(SEED)
+    torch.set_num_threads(2)
+    device = torch.device("cpu")
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    tokenizer = Tokenizer.from_file(str(TOKENIZER_FILE))
+    vocab_size = tokenizer.get_vocab_size()
+    if vocab_size != EXPECTED_VOCAB_SIZE:
+        raise RuntimeError(f"Tokenizer vocabulary {vocab_size} != expected {EXPECTED_VOCAB_SIZE}")
+    pad_id = tokenizer.token_to_id("<|pad|>")
+    eos_id = tokenizer.token_to_id("<|eos|>")
+    if pad_id is None or eos_id is None or pad_id == eos_id:
+        raise RuntimeError("Tokenizer PAD/EOS special tokens are missing or invalid.")
+
+    client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
+    train_rows = fetch_view(client, TRAIN_VIEW)
+    validation_rows = fetch_view(client, VALIDATION_VIEW)
+    train_texts, train_hashes, train_audit = validate_rows(
+        train_rows, EXPECTED_TRAIN_RECORDS, EXPECTED_TRAIN_CHARS, "training corpus"
+    )
+    validation_texts, validation_hashes, validation_audit = validate_rows(
+        validation_rows, EXPECTED_VALIDATION_RECORDS, EXPECTED_VALIDATION_CHARS, "validation corpus"
+    )
+    overlap = train_hashes.intersection(validation_hashes)
+    if overlap:
+        raise RuntimeError(f"Training/validation leakage: {len(overlap)} duplicate hashes.")
+    print("Corpus integrity and split-isolation checks passed.", flush=True)
+
+    train_data = WindowDataset(train_texts, tokenizer, SEQ_LEN, eos_id, pad_id)
+    validation_data = WindowDataset(validation_texts, tokenizer, SEQ_LEN, eos_id, pad_id)
+    train_loader = DataLoader(
+        train_data, batch_size=BATCH_SIZE, shuffle=True, num_workers=0,
+        generator=torch.Generator().manual_seed(SEED)
+    )
+    validation_loader = DataLoader(
+        validation_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+    )
+
+    model = CELMTinyGPT(vocab_size, SEQ_LEN, pad_id).to(device)
+    initial_validation = evaluate(model, validation_loader, device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=2e-4, weight_decay=0.05)
+    history = []
+    for epoch in range(1, EPOCHS + 1):
+        model.train()
+        loss_sum = 0.0
+        steps = 0
+        target_tokens = 0
+        for step, (x, y) in enumerate(train_loader, start=1):
+            x, y = x.to(device), y.to(device)
+            optimizer.zero_grad(set_to_none=True)
+            logits = model(x)
+            loss = nn.functional.cross_entropy(
+                logits.reshape(-1, logits.size(-1)), y.reshape(-1),
+                ignore_index=IGNORE_ID
+            )
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Non-finite training loss at epoch {epoch}, step {step}")
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            loss_sum += float(loss.item())
+            steps += 1
+            target_tokens += int(y.ne(IGNORE_ID).sum().item())
+            if step % 100 == 0:
+                print(json.dumps({
+                    "epoch": epoch, "step": step, "total_steps": len(train_loader),
+                    "mean_batch_loss": loss_sum / steps, "target_tokens_seen": target_tokens
+                }), flush=True)
+        validation = evaluate(model, validation_loader, device)
+        epoch_report = {
+            "epoch": epoch,
+            "mean_train_batch_loss": loss_sum / max(steps, 1),
+            "training_steps": steps,
+            "training_target_tokens": target_tokens,
+            "validation": validation,
+        }
+        history.append(epoch_report)
+        print(json.dumps(epoch_report), flush=True)
+
+    checkpoint = OUT / "celm-neural-network.pt"
+    torch.save({
+        "state_dict": model.state_dict(),
+        "config": {
+            "architecture": "CELMTinyGPT",
+            "vocab_size": vocab_size,
+            "sequence_length": SEQ_LEN,
+            "width": 128,
+            "layers": 2,
+            "heads": 4,
+            "pad_token_id": pad_id,
+            "eos_token_id": eos_id,
+            "tokenizer_version": "celm-byte-bpe-0.2",
+        },
+        "training_seed": SEED,
+    }, checkpoint)
+
+    report = {
+        "experiment": "CELM first combined-corpus neural-network training run",
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "status": "completed",
+        "device": str(device),
+        "architecture": {"name": "CELMTinyGPT", "width": 128, "layers": 2, "heads": 4},
+        "tokenizer": {
+            "version": "celm-byte-bpe-0.2",
+            "vocabulary_size": vocab_size,
+            "pad_token_id": pad_id,
+            "eos_token_id": eos_id,
+            "artifact_source_run_id": "49538021240",
+        },
+        "settings": {"sequence_length": SEQ_LEN, "batch_size": BATCH_SIZE, "epochs": EPOCHS, "seed": SEED},
+        "training_corpus": train_audit,
+        "validation_corpus": validation_audit,
+        "training_windows": len(train_data),
+        "validation_windows": len(validation_data),
+        "training_token_count_including_eos": train_data.token_count,
+        "validation_token_count_including_eos": validation_data.token_count,
+        "initial_validation": initial_validation,
+        "epoch_history": history,
+        "held_out_evaluation_set_used": False,
+        "supabase_data_modified": False,
+        "checkpoint": checkpoint.name,
+    }
+    (OUT / "training-report.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    print(json.dumps({
+        "result": "success",
+        "training_records": train_audit["record_count"],
+        "validation_records": validation_audit["record_count"],
+        "training_windows": len(train_data),
+        "validation_windows": len(validation_data),
+        "final_validation": history[-1]["validation"],
+        "checkpoint": checkpoint.name,
+    }, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"CELM NEURAL-NETWORK TRAINING FAILED: {exc}", file=sys.stderr, flush=True)
+        raise
