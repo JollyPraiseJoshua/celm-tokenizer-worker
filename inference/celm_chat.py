@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """CELM neural-network-directed retrieval and evidence evaluation.
 
-The neural network is the sole authority for deciding what to retrieve,
-whether to retrieve more, and whether the available evidence supports an answer.
-This runner only executes validated retrieval requests and returns their results.
-
 Required environment:
   CELM_CHECKPOINT=path/to/celm-neural-network.pt
   CELM_TOKENIZER=path/to/celm-tokenizer.json
@@ -29,6 +25,8 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import torch
 from tokenizers import Tokenizer
 from train_celm_neural_network import CELMTinyGPT
+
+EXPECTED_TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 
 
 def required(name: str) -> str:
@@ -149,22 +147,50 @@ class RetrievalClient:
 class CELMChat:
     def __init__(self):
         torch.set_num_threads(2)
-        self.tokenizer = Tokenizer.from_file(required("CELM_TOKENIZER"))
-        checkpoint = torch.load(required("CELM_CHECKPOINT"), map_location="cpu", weights_only=True)
+        tokenizer_path = Path(required("CELM_TOKENIZER"))
+        checkpoint_path = Path(required("CELM_CHECKPOINT"))
+        if not tokenizer_path.is_file():
+            raise RuntimeError(f"Tokenizer artifact not found: {tokenizer_path}")
+        if not checkpoint_path.is_file():
+            raise RuntimeError(f"Neural-network checkpoint not found: {checkpoint_path}")
+
+        self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         config = checkpoint["config"]
-        if config.get("tokenizer_version") != "celm-byte-bpe-0.2":
-            raise RuntimeError("Checkpoint/tokenizer version mismatch.")
+
+        # Fail closed: token IDs are meaningful only with the exact tokenizer
+        # vocabulary and special-token mapping used when the model was trained.
+        tokenizer_version = config.get("tokenizer_version")
+        if tokenizer_version != EXPECTED_TOKENIZER_VERSION:
+            raise RuntimeError(
+                f"Checkpoint expects tokenizer {tokenizer_version!r}; "
+                f"this inference runner requires {EXPECTED_TOKENIZER_VERSION!r}."
+            )
+        actual_vocab_size = self.tokenizer.get_vocab_size()
+        if int(config["vocab_size"]) != actual_vocab_size:
+            raise RuntimeError(
+                f"Checkpoint vocabulary {config['vocab_size']} != tokenizer vocabulary {actual_vocab_size}."
+            )
+        actual_pad_id = self.tokenizer.token_to_id("<|pad|>")
+        actual_eos_id = self.tokenizer.token_to_id("<|eos|>")
+        if actual_pad_id is None or actual_eos_id is None:
+            raise RuntimeError("Tokenizer is missing <|pad|> or <|eos|>.")
+        if int(config["pad_token_id"]) != actual_pad_id:
+            raise RuntimeError("Checkpoint PAD token ID does not match the tokenizer.")
+        if int(config["eos_token_id"]) != actual_eos_id:
+            raise RuntimeError("Checkpoint EOS token ID does not match the tokenizer.")
+
         self.model = CELMTinyGPT(
-            vocab_size=int(config["vocab_size"]),
+            vocab_size=actual_vocab_size,
             seq_len=int(config["sequence_length"]),
-            pad_id=int(config["pad_token_id"]),
+            pad_id=actual_pad_id,
             width=int(config["width"]),
             layers=int(config["layers"]),
             heads=int(config["heads"]),
         )
-        self.model.load_state_dict(checkpoint["state_dict"])
+        self.model.load_state_dict(checkpoint["state_dict"], strict=True)
         self.model.eval()
-        self.eos_id = int(config["eos_token_id"])
+        self.eos_id = actual_eos_id
         self.max_context = int(config["sequence_length"])
 
     @torch.no_grad()
@@ -184,7 +210,6 @@ class CELMChat:
         return self.tokenizer.decode(output[len(prefix):]).strip()
 
     def decide(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
-        # Keep the control prompt compact because this first checkpoint has a 128-token context.
         compact = [{
             "id": item["id"], "kind": item["kind"],
             "title": item["title"], "content": item["content"][:420],
@@ -204,8 +229,7 @@ class CELMChat:
             "RETRIEVED EVIDENCE: " + json.dumps(compact, ensure_ascii=False)[:1050] + "\n"
             "YOUR NEXT ACTION JSON:"
         )
-        raw = self.generate(prompt, max_new_tokens=105)
-        return parse_model_action(raw)
+        return parse_model_action(self.generate(prompt, max_new_tokens=105))
 
 
 def answer(question: str, max_actions: int = 6) -> dict:
@@ -274,7 +298,6 @@ def answer(question: str, max_actions: int = 6) -> dict:
             new_items = retrieval.execute(decision)
         except Exception as exc:
             action_log[-1]["execution_error"] = str(exc)
-            # Return the retrieval failure to the network on the next turn; do not make a sufficiency decision here.
             evidence.append({
                 "kind": "executor_error", "id": "ERROR" + str(turn + 1),
                 "title": "Retrieval execution error", "content": str(exc)[:500],
