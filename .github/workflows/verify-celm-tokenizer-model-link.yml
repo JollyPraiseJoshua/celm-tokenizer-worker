@@ -1,0 +1,82 @@
+name: Verify CELM neural network tokenizer connection
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "inference/celm_chat.py"
+      - "experiments/train_celm_neural_network.py"
+      - ".github/workflows/verify-celm-tokenizer-model-link.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+
+      - name: Download exact tokenizer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+
+      - name: Download trained neural-network checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-output
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-output
+          test -s neural-network-output/celm-neural-network.pt
+          test -s neural-network-output/training-report.json
+
+      - name: Verify tokenizer-model link and run one generation smoke test
+        env:
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_CHECKPOINT: neural-network-output/celm-neural-network.pt
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from tokenizers import Tokenizer
+          from inference.celm_chat import CELMChat, EXPECTED_TOKENIZER_VERSION
+
+          tokenizer = Tokenizer.from_file(os.environ["CELM_TOKENIZER"])
+          report = json.loads(Path("neural-network-output/training-report.json").read_text())
+          assert report["tokenizer"]["version"] == EXPECTED_TOKENIZER_VERSION
+          assert tokenizer.get_vocab_size() == 32000
+
+          chat = CELMChat()
+          assert chat.tokenizer.get_vocab_size() == 32000
+          assert chat.max_context == 128
+          continuation = chat.generate("Question: What is a computer? Answer:", max_new_tokens=8)
+          print(json.dumps({
+              "status": "tokenizer_model_connection_verified",
+              "tokenizer_version": EXPECTED_TOKENIZER_VERSION,
+              "vocabulary_size": chat.tokenizer.get_vocab_size(),
+              "pad_token_id": chat.tokenizer.token_to_id("<|pad|>"),
+              "eos_token_id": chat.tokenizer.token_to_id("<|eos|>"),
+              "checkpoint_context_length": chat.max_context,
+              "generation_smoke_test_completed": True,
+              "sample_continuation": continuation,
+          }, indent=2))
+          PY
