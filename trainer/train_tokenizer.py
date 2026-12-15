@@ -18,7 +18,7 @@ OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
 VIEW = "tokenizer_training_corpus_v2"
 VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.2")
 EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "33484"))
-EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "14310962"))
+EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "14370945"))
 VOCAB_SIZE = int(os.getenv("CELM_VOCAB_SIZE", "32000"))
 MIN_FREQ = int(os.getenv("CELM_MIN_FREQUENCY", "2"))
 PAGE_SIZE = int(os.getenv("CELM_PAGE_SIZE", "1000"))
@@ -50,7 +50,7 @@ def base_vocab() -> dict[str, int]:
     return vocab
 
 def norm_hash(text: str) -> str:
-    normalized = unicodedata.normalize("NFC", re.sub(r"\s+", " ", text.strip()))
+    normalized = unicodedata.normalize("NFC", re.sub(r"[ \t\n\r\f\v]+", " ", text.strip(" ")))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 def fetch_rows() -> list[dict[str, Any]]:
