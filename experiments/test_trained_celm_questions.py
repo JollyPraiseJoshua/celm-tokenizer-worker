@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Question-based qualitative test of the trained CELM checkpoint."""
-import json, os
+import json, os, sys
 from pathlib import Path
+
+# Running a file under experiments/ puts that directory first on sys.path.
+# Add the repository root so the inference package can be imported reliably.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
 from inference.celm_chat import CELMChat
 
 QUESTIONS = [
