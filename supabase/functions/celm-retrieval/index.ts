@@ -5,10 +5,6 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const DATASET_IDS = [
-  "05ed0fa6-6e6f-42ad-80d9-415c87abbc8f",
-  "a8fe9d2a-768a-4a61-91b6-5e4c3bf27b98",
-];
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -51,7 +47,6 @@ async function searchInternal(base: string, key: string, query: string) {
   if (!terms.length) return { success: true, action: "search_internal", query, result_count: 0, results: [], reason: "No searchable terms." };
   const url = new URL(`${base}/rest/v1/training_examples`);
   url.searchParams.set("select", "id,dataset_id,text_content,source_label,content_type,created_at");
-  url.searchParams.set("dataset_id", `in.(${DATASET_IDS.join(",")})`);
   url.searchParams.set("review_status", "eq.approved");
   url.searchParams.set("pretraining_split", "eq.train");
   url.searchParams.set("language_code", "eq.en");
