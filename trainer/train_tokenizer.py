@@ -55,16 +55,24 @@ def norm_hash(text: str) -> str:
 
 def fetch_rows() -> list[dict[str, Any]]:
     client = create_client(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"))
-    rows, offset = [], 0
+    rows: list[dict[str, Any]] = []
+    last_hash: str | None = None
     while True:
-        result = (client.schema("celm").from_(VIEW)
-                  .select("text_content,content_hash,char_count").order("content_hash")
-                  .range(offset, offset+PAGE_SIZE-1).execute())
-        page = result.data or []
+        query = (client.schema("celm").from_(VIEW)
+                 .select("text_content,content_hash,char_count")
+                 .order("content_hash").limit(PAGE_SIZE))
+        # Keyset pagination avoids increasingly expensive OFFSET scans and
+        # prevents PostgREST statement timeouts on the full training corpus.
+        if last_hash is not None:
+            query = query.gt("content_hash", last_hash)
+        page = query.execute().data or []
+        if not page:
+            break
         rows.extend(page)
+        last_hash = page[-1]["content_hash"]
         print(f"Fetched {len(rows):,} rows", flush=True)
-        if len(page) < PAGE_SIZE: break
-        offset += PAGE_SIZE
+        if len(page) < PAGE_SIZE:
+            break
     return rows
 
 def validate(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
