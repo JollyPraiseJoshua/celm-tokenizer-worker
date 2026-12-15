@@ -55,7 +55,7 @@ jobs:
           report = json.load(open("tokenizer-artifact/training-report.json", encoding="utf-8"))
           assert t.get_vocab_size() == 32000, t.get_vocab_size()
           assert report["tokenizer_version"] == "celm-byte-bpe-0.3"
-assert report["corpus_integrity"]["record_count"] == 34075
+          assert report["corpus_integrity"]["record_count"] == 34075
           assert report["corpus_integrity"]["character_count"] == 22436836
           assert report["tokenizer"]["round_trip_passed"] is True
           print("Tokenizer verified:", t.get_vocab_size(), "tokens")

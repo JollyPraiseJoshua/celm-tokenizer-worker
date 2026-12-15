@@ -302,7 +302,7 @@ def main():
         "device": str(device),
         "architecture": {"name": "CELMTinyGPT", "width": 128, "layers": 2, "heads": 4},
         "tokenizer": {
-            "version": "celm-byte-bpe-0.2",
+            "version": "celm-byte-bpe-0.3",
             "vocabulary_size": vocab_size,
             "pad_token_id": pad_id,
             "eos_token_id": eos_id,
@@ -311,7 +311,6 @@ def main():
         "settings": {"sequence_length": SEQ_LEN, "batch_size": BATCH_SIZE, "epochs": EPOCHS, "seed": SEED},
         "training_corpus": train_audit,
         "training_split_composition": original_split_counts,
-        "training_windows": len(train_data),
         "training_windows": len(train_data),
         "training_token_count_including_eos": train_data.token_count,
         
@@ -328,7 +327,7 @@ def main():
     print(json.dumps({
         "result": "success",
         "training_records": train_audit["record_count"],
-        "validation_records": validation_audit["record_count"],
+        "training_records_including_former_validation": train_audit["record_count"],
         "training_windows": len(train_data),
         
         "final_training_metrics": history[-1]["training_metrics"],
