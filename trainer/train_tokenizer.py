@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train CELM byte-level BPE from the approved Supabase view; perform no DB writes."""
+"""Train CELM byte-level BPE from the indexed, prepared Supabase snapshot; perform no DB writes."""
 from __future__ import annotations
 import hashlib, json, os, re, sys, unicodedata
 from datetime import datetime, timezone
@@ -15,7 +15,7 @@ from tokenizers.trainers import BpeTrainer
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
-VIEW = "tokenizer_training_corpus_v2"
+VIEW = "tokenizer_training_snapshot_v1"
 VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.3")
 EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "34075"))
 EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "22436836"))
@@ -61,8 +61,8 @@ def fetch_rows() -> list[dict[str, Any]]:
         query = (client.schema("celm").from_(VIEW)
                  .select("text_content,content_hash,char_count")
                  .order("content_hash").limit(PAGE_SIZE))
-        # Keyset pagination avoids increasingly expensive OFFSET scans and
-        # prevents PostgREST statement timeouts on the full training corpus.
+        # Read from the indexed snapshot rather than the expensive deduplicating
+        # UNION/window-function view. Keyset pagination uses its unique hash index.
         if last_hash is not None:
             query = query.gt("content_hash", last_hash)
         page = query.execute().data or []
