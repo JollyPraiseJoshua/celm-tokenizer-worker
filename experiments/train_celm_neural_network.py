@@ -25,8 +25,9 @@ OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
 TOKENIZER_FILE = Path("tokenizer-artifact/celm-tokenizer.json")
 TRAIN_VIEW = "tokenizer_training_snapshot_v1"
 ADDITIONAL_TRAIN_VIEW = "tokenizer_validation_snapshot_v1"
-EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "37816"))
-EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "24089625"))
+EXPECTED_RAW_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_RAW_TRAIN_RECORDS", "37816"))
+EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "37616"))
+EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "23859403"))
 EXPECTED_VOCAB_SIZE = int(os.getenv("CELM_EXPECTED_VOCAB_SIZE", "32000"))
 SEQ_LEN = int(os.getenv("CELM_SEQUENCE_LENGTH", "128"))
 BATCH_SIZE = int(os.getenv("CELM_BATCH_SIZE", "16"))
@@ -71,39 +72,59 @@ def fetch_view(client, view: str) -> list[dict]:
     return rows
 
 
-def validate_rows(rows: list[dict], expected_count: int, expected_chars: int, label: str):
-    hashes: set[str] = set()
-    chars = 0
-    dataset_counts: Counter[str] = Counter()
-    texts: list[str] = []
+def validate_combined_rows(rows: list[dict], expected_raw_count: int, expected_unique_count: int, expected_chars: int, label: str):
+    # Validate every source row before deduplicating. Keep the first copy in
+    # deterministic source order (original training snapshot, then former validation).
+    unique_by_hash: dict[str, tuple[str, dict]] = {}
+    duplicate_count = 0
+    raw_chars = 0
     for row in rows:
         text = row.get("text_content")
         digest = row.get("content_hash")
+        row_id = row.get("training_example_id")
         if not isinstance(text, str) or not text.strip():
-            raise RuntimeError(f"{label}: empty or invalid text at {row.get('training_example_id')}")
+            raise RuntimeError(f"{label}: empty or invalid text at {row_id}")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise RuntimeError(f"{label}: malformed SHA-256 at {row.get('training_example_id')}")
+            raise RuntimeError(f"{label}: malformed SHA-256 at {row_id}")
         if normalized_hash(text) != digest:
-            raise RuntimeError(f"{label}: canonical hash mismatch at {row.get('training_example_id')}")
-        if digest in hashes:
-            raise RuntimeError(f"{label}: duplicate canonical hash {digest}")
+            raise RuntimeError(f"{label}: canonical hash mismatch at {row_id}")
         if row.get("char_count") != len(text):
-            raise RuntimeError(f"{label}: character count mismatch at {row.get('training_example_id')}")
-        hashes.add(digest)
-        chars += len(text)
-        dataset_counts[str(row.get("dataset_id"))] += 1
-        texts.append(text)
-    if len(rows) != expected_count:
-        raise RuntimeError(f"{label}: record count {len(rows)} != expected {expected_count}")
+            raise RuntimeError(f"{label}: character count mismatch at {row_id}")
+        raw_chars += len(text)
+        previous = unique_by_hash.get(digest)
+        if previous is not None:
+            previous_normalized = unicodedata.normalize(
+                "NFC", re.sub(r"[ \\t\\n\\r\\f\\v]+", " ", previous[0].strip(" "))
+            )
+            current_normalized = unicodedata.normalize(
+                "NFC", re.sub(r"[ \\t\\n\\r\\f\\v]+", " ", text.strip(" "))
+            )
+            if previous_normalized != current_normalized:
+                raise RuntimeError(f"{label}: SHA-256 collision or inconsistent duplicate {digest}")
+            duplicate_count += 1
+            continue
+        unique_by_hash[digest] = (text, row)
+
+    if len(rows) != expected_raw_count:
+        raise RuntimeError(f"{label}: raw record count {len(rows)} != expected {expected_raw_count}")
+    if len(unique_by_hash) != expected_unique_count:
+        raise RuntimeError(f"{label}: unique record count {len(unique_by_hash)} != expected {expected_unique_count}")
+    if duplicate_count != expected_raw_count - expected_unique_count:
+        raise RuntimeError(f"{label}: duplicate count {duplicate_count} is inconsistent with expected overlap")
+    texts = [text for text, _ in unique_by_hash.values()]
+    chars = sum(len(text) for text in texts)
     if chars != expected_chars:
-        raise RuntimeError(f"{label}: character count {chars} != expected {expected_chars}")
-    return texts, hashes, {
-        "record_count": len(rows),
+        raise RuntimeError(f"{label}: unique character count {chars} != expected {expected_chars}")
+    dataset_counts: Counter[str] = Counter(str(row.get("dataset_id")) for _, row in unique_by_hash.values())
+    return texts, set(unique_by_hash), {
+        "raw_record_count": len(rows),
+        "record_count": len(texts),
         "character_count": chars,
-        "unique_hash_count": len(hashes),
+        "raw_character_count_including_duplicates": raw_chars,
+        "unique_hash_count": len(unique_by_hash),
+        "duplicate_overlap_count": duplicate_count,
         "records_by_dataset_id": dict(dataset_counts),
     }
-
 
 class WindowDataset(Dataset):
     def __init__(self, texts: list[str], tokenizer: Tokenizer, seq_len: int, eos_id: int, pad_id: int):
@@ -219,8 +240,9 @@ def main():
     train_rows = fetch_view(client, TRAIN_VIEW)
     additional_train_rows = fetch_view(client, ADDITIONAL_TRAIN_VIEW)
     all_training_rows = train_rows + additional_train_rows
-    train_texts, train_hashes, train_audit = validate_rows(
-        all_training_rows, EXPECTED_TRAIN_RECORDS, EXPECTED_TRAIN_CHARS, "combined training corpus"
+    train_texts, train_hashes, train_audit = validate_combined_rows(
+        all_training_rows, EXPECTED_RAW_TRAIN_RECORDS, EXPECTED_TRAIN_RECORDS,
+        EXPECTED_TRAIN_CHARS, "combined training corpus"
     )
     original_split_counts = {
         "original_train_split_records": len(train_rows),
@@ -327,6 +349,9 @@ def main():
     print(json.dumps({
         "result": "success",
         "training_records": train_audit["record_count"],
+        "raw_combined_records_before_deduplication": train_audit["raw_record_count"],
+        "duplicate_overlap_records_removed": train_audit["duplicate_overlap_count"],
+        "training_characters": train_audit["character_count"],
         "training_records_including_former_validation": train_audit["record_count"],
         "training_windows": len(train_data),
         
