@@ -23,8 +23,8 @@ from tokenizers import Tokenizer
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
 TOKENIZER_FILE = Path("tokenizer-artifact/celm-tokenizer.json")
-TRAIN_VIEW = "tokenizer_training_corpus_v2"
-VALIDATION_VIEW = "tokenizer_validation_corpus_v1"
+TRAIN_VIEW = "tokenizer_training_snapshot_v1"
+VALIDATION_VIEW = "tokenizer_validation_snapshot_v1"
 EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "33484"))
 EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "14370945"))
 EXPECTED_VALIDATION_RECORDS = int(os.getenv("CELM_EXPECTED_VALIDATION_RECORDS", "3741"))
