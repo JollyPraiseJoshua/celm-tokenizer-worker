@@ -1,0 +1,39 @@
+name: CELM full-corpus retrieval-data readiness audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/audit_retrieval_training_data.py"
+      - ".github/workflows/celm-retrieval-data-readiness.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-retrieval-data-readiness
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install audit dependency
+        run: python -m pip install "supabase>=2,<3"
+      - name: Audit eligible corpus and retrieval-control labels
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python experiments/audit_retrieval_training_data.py
+      - name: Upload readiness report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-retrieval-data-readiness
+          path: celm-retrieval-data-readiness.json
+          if-no-files-found: error
+          retention-days: 90
