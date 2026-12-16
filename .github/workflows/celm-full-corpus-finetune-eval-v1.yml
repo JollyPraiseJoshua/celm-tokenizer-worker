@@ -1,0 +1,76 @@
+name: CELM full-corpus fine-tune v1 held-out evaluation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/evaluate_full_corpus_finetune_v1.py"
+      - ".github/workflows/celm-full-corpus-finetune-eval-v1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: celm-full-corpus-finetune-eval-v1
+  cancel-in-progress: false
+
+jobs:
+  held-out-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+
+      - name: Download exact tokenizer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+
+      - name: Download original base checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p base-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir base-artifact
+          test -s base-artifact/celm-neural-network.pt
+
+      - name: Download full-corpus fine-tuned checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p finetuned-artifact
+          gh run download 49772351289 --repo "$GITHUB_REPOSITORY" --name celm-full-corpus-finetune-v1 --dir finetuned-artifact
+          test -s finetuned-artifact/celm-full-corpus-finetuned-v1.pt
+
+      - name: Compare both checkpoints on the reserved 101 questions
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_BASE_CHECKPOINT: base-artifact/celm-neural-network.pt
+          CELM_FINETUNED_CHECKPOINT: finetuned-artifact/celm-full-corpus-finetuned-v1.pt
+        run: python experiments/evaluate_full_corpus_finetune_v1.py
+
+      - name: Upload held-out comparison report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-full-corpus-heldout-comparison-v1
+          path: celm-heldout-comparison-v1.json
+          if-no-files-found: error
+          retention-days: 90
