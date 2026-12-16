@@ -50,7 +50,7 @@ def load_corpus(client):
     rows, offset, page_size = [], 0, 1000
     while True:
         response = (client.schema("celm").from_("training_examples")
-            .select("training_example_id,text_content,pretraining_split,review_status,quality_status")
+            .select("id,text_content,pretraining_split,review_status,quality_status")
             .eq("dataset_id", DATASET_ID)
             .in_("pretraining_split", ["train", "validation"])
             .eq("review_status", "approved").eq("quality_status", "passed")
