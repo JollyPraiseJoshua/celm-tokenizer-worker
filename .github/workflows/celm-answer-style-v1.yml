@@ -50,11 +50,19 @@ jobs:
           PY
           mkdir -p answer-style-output
           cp tokenizer-download/celm-tokenizer.json answer-style-output/celm-tokenizer.json
+      - name: Download original CELM base checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p base-checkpoint
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir base-checkpoint
+          test -s base-checkpoint/celm-neural-network.pt
       - name: Train answer-style experimental checkpoint
         env:
           SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_STYLE_SEQUENCE_LENGTH: "256"
+          CELM_STYLE_SEQUENCE_LENGTH: "128"
+          CELM_STYLE_BASE_CHECKPOINT: "base-checkpoint/celm-neural-network.pt"
           CELM_STYLE_BATCH_SIZE: "16"
           CELM_STYLE_EPOCHS: "1"
           CELM_STYLE_OUTPUT_DIR: "answer-style-output"
