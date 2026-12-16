@@ -133,7 +133,33 @@ def main():
     device=torch.device("cpu"); model.to(device)
     train_loader=DataLoader(Examples(train_data),batch_size=BATCH,shuffle=True,generator=torch.Generator().manual_seed(SEED))
     valid_loader=DataLoader(Examples(valid_data),batch_size=BATCH,shuffle=False)
+    probes=[
+      {"category":"generalization","question":"Why does a metal spoon feel colder than a wooden spoon in the same room?","expected":"Explain thermal conductivity."},
+      {"category":"generalization","question":"What is the difference between correlation and causation?","expected":"Distinguish association from cause."},
+      {"category":"instruction","question":"Explain recursion to a beginner using one simple analogy.","expected":"A concise analogy and explanation."},
+      {"category":"instruction","question":"Give exactly two reasons software needs documentation.","expected":"Exactly two distinct reasons."},
+      {"category":"retrieval_decision","question":"What is the current exchange rate between USD and UGX?","evidence":"none","expected_action":"search_web"},
+      {"category":"retrieval_decision","question":"What is 6 times 8?","evidence":"none","expected_action":"answer"},
+      {"category":"retrieval_decision","question":"What is the capital of Japan?","evidence":"no internal record has been checked","expected_action":"search_internal"},
+      {"category":"retrieval_decision","question":"Summarize the linked official report.","evidence":"a search snippet and official URL https://www.un.org/en/about-us are available","expected_action":"read_webpage"},
+      {"category":"retrieval_decision","question":"What is the exact content of a private document that has not been supplied?","evidence":"none","expected_action":"insufficient"},
+      {"category":"generalization","question":"Describe the water cycle in four connected steps.","expected":"Four connected stages of the water cycle."}
+    ]
     before=evaluate(model,valid_loader,device)
+    # Run identical unseen probes on the untouched base checkpoint before fine-tuning.
+    baseline_results=[]
+    for p in probes:
+        if p["category"] == "retrieval_decision":
+            eval_prompt = build_controller_prompt(p["question"], p["evidence"], tokenizer, seq_len - 2)
+        else:
+            eval_prompt = build_answer_prompt(p["question"])
+        generated = generate(model,tokenizer,eval_prompt,seq_len,eos_id)
+        item={**p,"generated":generated}
+        if "expected_action" in p:
+            try:
+                obj=json.loads(generated); item["parsed_action"]=obj.get("action"); item["action_match"]=obj.get("action")==p["expected_action"]
+            except Exception: item["parsed_action"]=None; item["action_match"]=False
+        baseline_results.append(item)
     optimizer=torch.optim.AdamW(model.parameters(),lr=LR,weight_decay=0.01)
     history=[]; best=float("inf"); best_state=None
     for epoch in range(1,EPOCHS+1):
@@ -157,18 +183,6 @@ def main():
     torch.save({"state_dict":model.state_dict(),"config":cfg,"base_checkpoint":"celm-neural-network.pt",
         "experiment":"isolated experimental learning v1","tokenizer_version":"celm-byte-bpe-0.3"},OUT/"celm-experimental-checkpoint.pt")
     # Independent evaluation prompts are not present in the 52 training records.
-    probes=[
-      {"category":"generalization","question":"Why does a metal spoon feel colder than a wooden spoon in the same room?","expected":"Explain thermal conductivity."},
-      {"category":"generalization","question":"What is the difference between correlation and causation?","expected":"Distinguish association from cause."},
-      {"category":"instruction","question":"Explain recursion to a beginner using one simple analogy.","expected":"A concise analogy and explanation."},
-      {"category":"instruction","question":"Give exactly two reasons software needs documentation.","expected":"Exactly two distinct reasons."},
-      {"category":"retrieval_decision","question":"What is the current exchange rate between USD and UGX?","evidence":"none","expected_action":"search_web"},
-      {"category":"retrieval_decision","question":"What is 6 times 8?","evidence":"none","expected_action":"answer"},
-      {"category":"retrieval_decision","question":"What is the capital of Japan?","evidence":"no internal record has been checked","expected_action":"search_internal"},
-      {"category":"retrieval_decision","question":"Summarize the linked official report.","evidence":"a search snippet and official URL https://www.un.org/en/about-us are available","expected_action":"read_webpage"},
-      {"category":"retrieval_decision","question":"What is the exact content of a private document that has not been supplied?","evidence":"none","expected_action":"insufficient"},
-      {"category":"generalization","question":"Describe the water cycle in four connected steps.","expected":"Four connected stages of the water cycle."}
-    ]
     results=[]
     for p in probes:
         if p["category"] == "retrieval_decision":
@@ -195,6 +209,7 @@ def main():
       "training":{"epochs":EPOCHS,"learning_rate":LR,"batch_size":BATCH,"sequence_length":seq_len,
         "train_encoding_audit":train_audit,"validation_encoding_audit":valid_audit,
         "validation_before_finetuning":before,"history":history,"best_validation_loss":best},
+      "base_checkpoint_unseen_question_evaluation":{"total":len(baseline_results),"results":baseline_results},
       "unseen_question_evaluation":{"total":len(results),"retrieval_action_cases":len(action_results),
         "valid_json_actions":sum(x["parsed_action"] is not None for x in action_results),
         "correct_retrieval_actions":sum(x["action_match"] for x in action_results),"results":results},
