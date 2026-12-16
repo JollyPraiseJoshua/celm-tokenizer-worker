@@ -10,6 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from tokenizers import Tokenizer
+from celm_prompt_format import build_answer_prompt, build_controller_prompt, split_retrieval_prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "experiments/data/experimental-learning-v1.jsonl"
@@ -56,7 +57,12 @@ def split_rows(rows):
 def encode_rows(rows, tokenizer, seq_len, pad_id, eos_id):
     encoded, audit = [], {"records":len(rows),"truncated":0,"prompt_tokens":0,"completion_tokens_original":0,"completion_tokens_kept":0}
     for row in rows:
-        p = tokenizer.encode(row["prompt"] + "\n").ids
+        if row["category"] == "retrieval_decision":
+            question, evidence = split_retrieval_prompt(row["prompt"])
+            prompt = build_controller_prompt(question, evidence, tokenizer, seq_len - 2)
+        else:
+            prompt = build_answer_prompt(row["prompt"])
+        p = tokenizer.encode(prompt).ids
         c = tokenizer.encode(row["completion"]).ids
         audit["prompt_tokens"] += len(p)
         audit["completion_tokens_original"] += len(c)
@@ -92,8 +98,9 @@ def evaluate(model, loader, device):
 
 def generate(model, tokenizer, prompt, seq_len, eos_id, max_new=100):
     model.eval()
-    prefix=tokenizer.encode(prompt+"\n").ids
-    if len(prefix)>=seq_len: prefix=prefix[-(seq_len-1):]
+    prefix=tokenizer.encode(prompt).ids
+    if not prefix or len(prefix) >= seq_len:
+        raise RuntimeError(f"Evaluation prompt must fit within {seq_len - 1} tokens; got {len(prefix)}.")
     out=list(prefix)
     with torch.no_grad():
         for _ in range(max_new):
@@ -150,20 +157,24 @@ def main():
         "experiment":"isolated experimental learning v1","tokenizer_version":"celm-byte-bpe-0.3"},OUT/"celm-experimental-checkpoint.pt")
     # Independent evaluation prompts are not present in the 52 training records.
     probes=[
-      {"category":"generalization","prompt":"Question: Why does a metal spoon feel colder than a wooden spoon in the same room?","expected":"Explain thermal conductivity."},
-      {"category":"generalization","prompt":"Question: What is the difference between correlation and causation?","expected":"Distinguish association from cause."},
-      {"category":"instruction","prompt":"Instruction: Explain recursion to a beginner using one simple analogy. Answer:","expected":"A concise analogy and explanation."},
-      {"category":"instruction","prompt":"Instruction: Give exactly two reasons software needs documentation. Answer:","expected":"Exactly two distinct reasons."},
-      {"category":"retrieval_decision","prompt":"Question: What is the current exchange rate between USD and UGX? Evidence: none. Choose the next action.","expected_action":"search_web"},
-      {"category":"retrieval_decision","prompt":"Question: What is 6 times 8? Evidence: none. Choose the next action.","expected_action":"answer"},
-      {"category":"retrieval_decision","prompt":"Question: What is the capital of Japan? Evidence: no internal record has been checked. Choose the next action.","expected_action":"search_internal"},
-      {"category":"retrieval_decision","prompt":"Question: Summarize the linked official report. Evidence: only a search snippet and the official URL https://www.un.org/en/about-us are available. Choose the next action.","expected_action":"read_webpage"},
-      {"category":"retrieval_decision","prompt":"Question: What is the exact content of a private document that has not been supplied? Evidence: none. Choose the next action.","expected_action":"insufficient"},
-      {"category":"generalization","prompt":"Question: Describe the water cycle in four connected steps.","expected":"Four connected stages of the water cycle."}
+      {"category":"generalization","question":"Why does a metal spoon feel colder than a wooden spoon in the same room?","expected":"Explain thermal conductivity."},
+      {"category":"generalization","question":"What is the difference between correlation and causation?","expected":"Distinguish association from cause."},
+      {"category":"instruction","question":"Explain recursion to a beginner using one simple analogy.","expected":"A concise analogy and explanation."},
+      {"category":"instruction","question":"Give exactly two reasons software needs documentation.","expected":"Exactly two distinct reasons."},
+      {"category":"retrieval_decision","question":"What is the current exchange rate between USD and UGX?","evidence":"none","expected_action":"search_web"},
+      {"category":"retrieval_decision","question":"What is 6 times 8?","evidence":"none","expected_action":"answer"},
+      {"category":"retrieval_decision","question":"What is the capital of Japan?","evidence":"no internal record has been checked","expected_action":"search_internal"},
+      {"category":"retrieval_decision","question":"Summarize the linked official report.","evidence":"a search snippet and official URL https://www.un.org/en/about-us are available","expected_action":"read_webpage"},
+      {"category":"retrieval_decision","question":"What is the exact content of a private document that has not been supplied?","evidence":"none","expected_action":"insufficient"},
+      {"category":"generalization","question":"Describe the water cycle in four connected steps.","expected":"Four connected stages of the water cycle."}
     ]
     results=[]
     for p in probes:
-        answer=generate(model,tokenizer,p["prompt"],seq_len,eos_id)
+        if p["category"] == "retrieval_decision":
+            eval_prompt = build_controller_prompt(p["question"], p["evidence"], tokenizer, seq_len - 2)
+        else:
+            eval_prompt = build_answer_prompt(p["question"])
+        answer=generate(model,tokenizer,eval_prompt,seq_len,eos_id)
         item={**p,"generated":answer}
         if "expected_action" in p:
             try:
@@ -178,6 +189,7 @@ def main():
       "split":{"training_records":len(train_rows),"validation_records":len(valid_rows),
         "training_ids":[r["id"] for r in train_rows],"validation_ids":[r["id"] for r in valid_rows]},
       "tokenizer":{"version":"celm-byte-bpe-0.3","vocabulary_size":tokenizer.get_vocab_size(),"retrained":False},
+      "prompt_format":{"version":"celm-compact-v1","shared_with_inference":True,"context_overflow":"fail_closed"},
       "base_checkpoint":"previous full-corpus CELM checkpoint (not modified)",
       "training":{"epochs":EPOCHS,"learning_rate":LR,"batch_size":BATCH,"sequence_length":seq_len,
         "train_encoding_audit":train_audit,"validation_encoding_audit":valid_audit,
