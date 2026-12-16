@@ -48,7 +48,7 @@ def parse_task_answer(text):
 
     # Standard single-task records.
     task = re.search(
-        r"^\s*TASK:\s*(.*?)\s*^\s*ANSWER:\s*(.*?)(?=^\s*(?:WORKING|CHECK|RUBRIC)\b|\Z)",
+        r"^\s*TASK:\s*(.*?)\s*^\s*(?:REFERENCE\s+)?ANSWER:\s*(.*?)(?=^\s*(?:WORKING|CHECK|RUBRIC)\b|\Z)",
         text, flags=re.I | re.S | re.M
     )
     if task:
@@ -64,7 +64,7 @@ def parse_task_answer(text):
     for index, q_match in enumerate(q_matches):
         q_end = q_matches[index + 1].start() if index + 1 < len(q_matches) else len(text)
         section = text[q_match.end():q_end]
-        answer_match = re.search(r"^\s*(?:A|ANSWER)\s*:\s*", section, flags=re.I | re.M)
+        answer_match = re.search(r"^\s*(?:A|(?:REFERENCE\s+)?ANSWER)\s*:\s*", section, flags=re.I | re.M)
         if not answer_match:
             return []
         question = section[:answer_match.start()].strip()
