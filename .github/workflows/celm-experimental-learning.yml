@@ -6,6 +6,8 @@ on:
     paths:
       - "experiments/data/experimental-learning-v1.jsonl"
       - "experiments/train_celm_experimental_learning.py"
+      - "experiments/celm_prompt_format.py"
+      - "experiments/test_celm_prompt_format.py"
       - ".github/workflows/celm-experimental-learning.yml"
   workflow_dispatch:
 
@@ -56,7 +58,8 @@ jobs:
           CELM_EXPERIMENT_BATCH_SIZE: "4"
           CELM_EXPERIMENT_LR: "0.00005"
         run: |
-          python -m py_compile experiments/train_celm_experimental_learning.py
+          python -m py_compile experiments/celm_prompt_format.py experiments/train_celm_experimental_learning.py
+          python -m unittest discover -s experiments -p 'test_celm_prompt_format.py' -v
           python experiments/train_celm_experimental_learning.py
       - name: Upload experimental checkpoint and report
         uses: actions/upload-artifact@v4
