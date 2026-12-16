@@ -17,7 +17,8 @@ OUT = Path(os.getenv("CELM_STYLE_OUTPUT_DIR", str(ROOT / "answer-style-output"))
 DATASET_ID = "05ed0fa6-6e6f-42ad-80d9-415c87abbc8f"
 CURATED_PATH = ROOT / "experiments/data/answer-style-v1.jsonl"
 TOKENIZER_PATH = "celm-tokenizer.json"
-SEQ_LEN = int(os.getenv("CELM_STYLE_SEQUENCE_LENGTH", "256"))
+SEQ_LEN = int(os.getenv("CELM_STYLE_SEQUENCE_LENGTH", "128"))
+BASE_CHECKPOINT = Path(os.getenv("CELM_STYLE_BASE_CHECKPOINT", str(ROOT / "base-checkpoint/celm-neural-network.pt")))
 EPOCHS = int(os.getenv("CELM_STYLE_EPOCHS", "1"))
 BATCH_SIZE = int(os.getenv("CELM_STYLE_BATCH_SIZE", "16"))
 SEED = 20261216
@@ -34,10 +35,10 @@ def parse_qa(raw):
         return None
     text = raw.strip()
     patterns = [
-        r"^Question\\s*:\\s*(.*?)\\s*Answer\\s*:\\s*(.*)$",
-        r"^Q\\s*:\\s*(.*?)\\s*A\\s*:\\s*(.*)$",
-        r"^Instruction\\s*:\\s*(.*?)\\s*Answer\\s*:\\s*(.*)$",
-        r"^QUESTION\\s*:\\s*(.*?)\\s*ANSWER\\s*:\\s*(.*)$",
+        r"^Question\s*:\s*(.*?)\s*Answer\s*:\s*(.*)$",
+        r"^Q\s*:\s*(.*?)\s*A\s*:\s*(.*)$",
+        r"^Instruction\s*:\s*(.*?)\s*Answer\s*:\s*(.*)$",
+        r"^QUESTION\s*:\s*(.*?)\s*ANSWER\s*:\s*(.*)$",
     ]
     for pattern in patterns:
         m = re.match(pattern, text, re.I | re.S)
@@ -198,7 +199,20 @@ def main():
     loader=DataLoader(Rows(train_data),batch_size=BATCH_SIZE,shuffle=True,
         generator=torch.Generator().manual_seed(SEED),num_workers=0)
     metrics_loader=DataLoader(Rows(train_data),batch_size=BATCH_SIZE,shuffle=False,num_workers=0)
+    if not BASE_CHECKPOINT.is_file(): raise RuntimeError(f"Base checkpoint missing: {BASE_CHECKPOINT}")
+    base = torch.load(BASE_CHECKPOINT, map_location="cpu", weights_only=True)
+    config = base.get("config", {})
+    expected = {"vocab_size":32000,"sequence_length":SEQ_LEN,"width":128,"layers":2,
+        "heads":4,"pad_token_id":PAD_ID,"eos_token_id":EOS_ID,"tokenizer_version":"celm-byte-bpe-0.3"}
+    for key, value in expected.items():
+        if config.get(key) != value:
+            raise RuntimeError(f"Base checkpoint {key}={config.get(key)!r}, expected {value!r}.")
     model=TinyGPT(tokenizer.get_vocab_size())
+    model.load_state_dict(base["state_dict"], strict=True)
+    base_model=TinyGPT(tokenizer.get_vocab_size())
+    base_model.load_state_dict(base["state_dict"], strict=True)
+    base_generations=[{**p,"generation":generate(base_model,tokenizer,p["question"])} for p in curated_heldout]
+    del base_model
     initial=loss_metrics(model,metrics_loader)
     optimizer=torch.optim.AdamW(model.parameters(),lr=2e-4,weight_decay=0.05)
     history=[]
@@ -214,7 +228,7 @@ def main():
         history.append({"epoch":epoch,"mean_batch_loss":total/max(1,steps),"steps":steps,
             "train_metrics":loss_metrics(model,metrics_loader)})
     generations=[{**p,"generation":generate(model,tokenizer,p["question"])} for p in curated_heldout]
-    torch.save({"state_dict":model.state_dict(),"config":{"architecture":"CELMAnswerStyleTinyGPT",
+    torch.save({"state_dict":model.state_dict(),"config":{"architecture":"CELMAnswerStyleFineTuneTinyGPT",
         "vocab_size":tokenizer.get_vocab_size(),"sequence_length":SEQ_LEN,"width":128,"layers":2,
         "heads":4,"pad_token_id":PAD_ID,"eos_token_id":EOS_ID,"tokenizer_version":"celm-byte-bpe-0.3"}},
         OUT/"celm-answer-style-v1.pt")
@@ -225,13 +239,16 @@ def main():
         "training_examples":len(train_data),"sequence_length":SEQ_LEN,"batch_size":BATCH_SIZE,
         "epochs":EPOCHS,"seed":SEED,"tokenizer":{"version":"celm-byte-bpe-0.3","vocab_size":tokenizer.get_vocab_size()},
         "objective":"Causal next-token prediction with all question/prompt target positions masked; only answer tokens and EOS contribute to loss.",
-        "prompt_format":"Question: ...\\nAnswer:","initial_train_metrics":initial,"history":history,
-        "answer_truncation_audit":train_audit,"heldout_curated_generations":generations,
+        "prompt_format":"Question: ...\\nAnswer:","base_checkpoint":"original combined-corpus CELM checkpoint (run 49626657243)",
+        "initial_train_metrics":initial,"history":history,
+        "answer_truncation_audit":train_audit,"heldout_curated_base_generations":base_generations,"heldout_curated_generations":generations,
         "held_out_101_record_set_read":False,"database_write_performed":False,
         "notes":["All approved parseable records from the main Q&A dataset were included; no sampling from that corpus.",
         "Twelve curated questions (two per category) were held out from optimization for generation checks.",
         "This is a controlled pilot, not a claim of general intelligence or factual reliability.",
-        "The original checkpoint and tokenizer were not modified."]}
+        "The original checkpoint and tokenizer were not modified; this is a separate fine-tuned checkpoint.",
+        "All 24,000+ approved parseable records from the main Q&A dataset are used; no random subsampling.",
+        "The 12 curated held-out probes are never used for optimization."]}
     (OUT/"celm-answer-style-v1-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(json.dumps({"status":"completed","training_examples":len(train_data),
         "corpus_records":corpus_audit["parsed_unique_qa"],"curated_train":len(curated_train),
