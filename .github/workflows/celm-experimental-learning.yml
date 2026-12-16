@@ -1,6 +1,12 @@
 name: CELM isolated experimental learning v1
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/data/experimental-learning-v1.jsonl"
+      - "experiments/train_celm_experimental_learning.py"
+      - ".github/workflows/celm-experimental-learning.yml"
   workflow_dispatch:
 
 permissions:
