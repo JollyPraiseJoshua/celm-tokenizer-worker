@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import torch
 from tokenizers import Tokenizer
 from train_celm_neural_network import CELMTinyGPT
+from celm_prompt_format import build_controller_prompt
 
 EXPECTED_TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 
@@ -198,7 +199,12 @@ class CELMChat:
         ids = self.tokenizer.encode(prompt).ids
         if not ids:
             raise RuntimeError("Prompt produced no tokens.")
-        prefix = ids[-self.max_context:]
+        if len(ids) > self.max_context:
+            raise RuntimeError(
+                f"Prompt has {len(ids)} tokens but CELM context is {self.max_context}; "
+                "refusing to silently discard controller instructions."
+            )
+        prefix = ids
         output = list(prefix)
         for _ in range(max_new_tokens):
             x = torch.tensor([output[-self.max_context:]], dtype=torch.long)
@@ -210,26 +216,15 @@ class CELMChat:
         return self.tokenizer.decode(output[len(prefix):]).strip()
 
     def decide(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
-        compact = [{
-            "id": item["id"], "kind": item["kind"],
-            "title": item["title"], "content": item["content"][:420],
-            **({"url": item["url"]} if item.get("url") else {}),
-        } for item in evidence[-4:]]
-        prompt = (
-            "CELM RESEARCH CONTROLLER. Output one JSON object only.\n"
-            "Choose exactly one action: search_internal, search_web, read_webpage, answer, insufficient.\n"
-            "You decide whether evidence is sufficient. The executor only follows your request.\n"
-            "For search_internal: {\"action\":\"search_internal\",\"queries\":[...]}\n"
-            "For search_web: {\"action\":\"search_web\",\"query\":\"...\"}\n"
-            "For read_webpage: {\"action\":\"read_webpage\",\"urls\":[...]}\n"
-            "For answer: {\"action\":\"answer\",\"answer\":\"...\",\"citation_ids\":[...]}\n"
-            "For insufficient: {\"action\":\"insufficient\",\"reason\":\"...\"}\n"
-            "Do not claim evidence you have not seen. Ask for missing facts before answering.\n"
-            "QUESTION: " + question[:260] + "\n"
-            "RETRIEVED EVIDENCE: " + json.dumps(compact, ensure_ascii=False)[:1050] + "\n"
-            "YOUR NEXT ACTION JSON:"
+        compact = [
+            f"{item['kind']} {item['title']}: {item['content'][:180]}"
+            for item in evidence[-3:]
+        ]
+        evidence_text = " || ".join(compact) if compact else "none"
+        prompt = build_controller_prompt(
+            question, evidence_text, self.tokenizer, self.max_context - 2
         )
-        return parse_model_action(self.generate(prompt, max_new_tokens=105))
+        return parse_model_action(self.generate(prompt, max_new_tokens=72))
 
 
 def answer(question: str, max_actions: int = 6) -> dict:
