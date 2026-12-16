@@ -56,7 +56,7 @@ def split_rows(rows):
 def encode_rows(rows, tokenizer, seq_len, pad_id, eos_id):
     encoded, audit = [], {"records":len(rows),"truncated":0,"prompt_tokens":0,"completion_tokens_original":0,"completion_tokens_kept":0}
     for row in rows:
-        p = tokenizer.encode(row["prompt"] + "\\n").ids
+        p = tokenizer.encode(row["prompt"] + "\n").ids
         c = tokenizer.encode(row["completion"]).ids
         audit["prompt_tokens"] += len(p)
         audit["completion_tokens_original"] += len(c)
@@ -92,7 +92,7 @@ def evaluate(model, loader, device):
 
 def generate(model, tokenizer, prompt, seq_len, eos_id, max_new=100):
     model.eval()
-    prefix=tokenizer.encode(prompt+"\\n").ids
+    prefix=tokenizer.encode(prompt+"\n").ids
     if len(prefix)>=seq_len: prefix=prefix[-(seq_len-1):]
     out=list(prefix)
     with torch.no_grad():
@@ -187,7 +187,7 @@ def main():
         "correct_retrieval_actions":sum(x["action_match"] for x in action_results),"results":results},
       "corpus_integration":"none; experimental records remain separate; no Supabase writes; 101 evaluation records untouched"
     }
-    (OUT/"experimental-learning-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+    (OUT/"experimental-learning-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(json.dumps({"result":"success","records":len(rows),"training_records":len(train_rows),
       "validation_records":len(valid_rows),"validation_loss_before":before["loss_per_completion_token"],
       "validation_loss_best":best,"valid_json_actions":report["unseen_question_evaluation"]["valid_json_actions"],
