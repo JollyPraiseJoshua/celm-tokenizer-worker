@@ -1,0 +1,68 @@
+name: CELM answer-style learning v1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/train_answer_style_v1.py"
+      - "experiments/data/answer-style-v1.jsonl"
+      - ".github/workflows/celm-answer-style-v1.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-answer-style-v1
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Download verified CELM tokenizer v0.3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-download
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-download
+          test -s tokenizer-download/celm-tokenizer.json
+          python - <<'PY'
+          import json
+          from tokenizers import Tokenizer
+          t = Tokenizer.from_file("tokenizer-download/celm-tokenizer.json")
+          r = json.load(open("tokenizer-download/training-report.json", encoding="utf-8"))
+          assert t.get_vocab_size() == 32000
+          assert r["tokenizer_version"] == "celm-byte-bpe-0.3"
+          assert r["corpus_integrity"]["record_count"] == 34075
+          print("Verified tokenizer v0.3:", t.get_vocab_size())
+          PY
+          mkdir -p answer-style-output
+          cp tokenizer-download/celm-tokenizer.json answer-style-output/celm-tokenizer.json
+      - name: Train answer-style experimental checkpoint
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_STYLE_SEQUENCE_LENGTH: "256"
+          CELM_STYLE_BATCH_SIZE: "16"
+          CELM_STYLE_EPOCHS: "1"
+          CELM_STYLE_OUTPUT_DIR: "answer-style-output"
+        run: python experiments/train_answer_style_v1.py
+      - name: Upload experimental checkpoint and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-answer-style-learning-v1
+          path: answer-style-output/
+          if-no-files-found: error
+          retention-days: 90
