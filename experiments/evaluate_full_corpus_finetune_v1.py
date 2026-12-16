@@ -41,8 +41,8 @@ def fetch_rows(client, dataset_ids, split=None):
         offset += page_size
 
 def parse_task_answer(text):
-    task = re.search(r"TASK:\\s*(.*?)\\s*ANSWER:", text, flags=re.I | re.S)
-    answer = re.search(r"ANSWER:\\s*(.*?)(?=\\n\\s*(?:WORKING|CHECK|RUBRIC)\\b|$)", text, flags=re.I | re.S)
+    task = re.search(r"TASK:\s*(.*?)\s*ANSWER:", text, flags=re.I | re.S)
+    answer = re.search(r"ANSWER:\s*(.*?)(?=\n\s*(?:WORKING|CHECK|RUBRIC)\b|$)", text, flags=re.I | re.S)
     if not task or not answer:
         return None
     return task.group(1).strip(), answer.group(1).strip()
