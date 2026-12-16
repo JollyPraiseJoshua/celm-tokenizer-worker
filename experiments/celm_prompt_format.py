@@ -6,7 +6,7 @@ def build_answer_prompt(question: str) -> str:
     return "CELM|Q:" + question.strip() + "|A:"
 
 def split_retrieval_prompt(prompt: str) -> tuple[str, str]:
-    match = re.search(r"Question:\\s*(.*?)\\s*Evidence:\\s*(.*?)\\s*Choose the next action\\.?$", prompt, re.I | re.S)
+    match = re.search(r"Question:\s*(.*?)\s*Evidence:\s*(.*?)\s*Choose the next action\\.?$", prompt, re.I | re.S)
     if not match:
         raise ValueError("Retrieval training prompt must contain Question and Evidence fields.")
     return match.group(1).strip(), match.group(2).strip()
