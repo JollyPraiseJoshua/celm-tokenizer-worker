@@ -1,0 +1,70 @@
+name: CELM experimental learning v1 diagnostics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/diagnose_experimental_learning_v1.py"
+      - ".github/workflows/diagnose-experimental-learning-v1.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-experimental-learning-v1-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Download exact tokenizer v0.3
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+      - name: Download unchanged full-corpus base checkpoint
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p base-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir base-artifact
+          test -s base-artifact/celm-neural-network.pt
+      - name: Download isolated experimental checkpoint
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p experimental-artifact
+          gh run download 49754036192 --repo "$GITHUB_REPOSITORY" --name celm-experimental-learning-v1 --dir experimental-artifact
+          test -s experimental-artifact/celm-experimental-checkpoint.pt
+      - name: Diagnose training fit, prompt alignment and generation
+        env:
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_BASE_CHECKPOINT: base-artifact/celm-neural-network.pt
+          CELM_EXPERIMENTAL_CHECKPOINT: experimental-artifact/celm-experimental-checkpoint.pt
+        run: |
+          python -m py_compile experiments/diagnose_experimental_learning_v1.py
+          python experiments/diagnose_experimental_learning_v1.py
+      - name: Upload read-only diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-experimental-learning-diagnostic-v1
+          path: experimental-diagnostic-output/experimental-learning-diagnostic-v1.json
+          if-no-files-found: error
+          retention-days: 90
