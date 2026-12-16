@@ -41,11 +41,43 @@ def fetch_rows(client, dataset_ids, split=None):
         offset += page_size
 
 def parse_task_answer(text):
-    task = re.search(r"TASK:\s*(.*?)\s*ANSWER:", text, flags=re.I | re.S)
-    answer = re.search(r"ANSWER:\s*(.*?)(?=\n\s*(?:WORKING|CHECK|RUBRIC)\b|$)", text, flags=re.I | re.S)
-    if not task or not answer:
-        return None
-    return task.group(1).strip(), answer.group(1).strip()
+    """Return one or more (question, reference answer) pairs from a corpus record."""
+    text = (text or "").strip()
+    if not text:
+        return []
+
+    # Standard single-task records.
+    task = re.search(
+        r"^\s*TASK:\s*(.*?)\s*^\s*ANSWER:\s*(.*?)(?=^\s*(?:WORKING|CHECK|RUBRIC)\b|\Z)",
+        text, flags=re.I | re.S | re.M
+    )
+    if task:
+        question, answer = task.group(1).strip(), task.group(2).strip()
+        return [(question, answer)] if question and answer else []
+
+    # Question-set records: Q:/Q1:/Q2: paired with A: or ANSWER:.
+    q_matches = list(re.finditer(r"^\s*Q\d*\s*:\s*", text, flags=re.I | re.M))
+    if not q_matches:
+        return []
+    prefix = text[:q_matches[0].start()].strip()
+    pairs = []
+    for index, q_match in enumerate(q_matches):
+        q_end = q_matches[index + 1].start() if index + 1 < len(q_matches) else len(text)
+        section = text[q_match.end():q_end]
+        answer_match = re.search(r"^\s*(?:A|ANSWER)\s*:\s*", section, flags=re.I | re.M)
+        if not answer_match:
+            return []
+        question = section[:answer_match.start()].strip()
+        answer = re.split(
+            r"^\s*(?:WORKING|CHECK|RUBRIC)\b",
+            section[answer_match.end():], maxsplit=1, flags=re.I | re.M
+        )[0].strip()
+        if not question or not answer:
+            return []
+        if prefix:
+            question = prefix + "\n\n" + question
+        pairs.append((question, answer))
+    return pairs
 
 def normalize(text):
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
@@ -100,9 +132,16 @@ def main():
     overlap = train_hashes.intersection(r["content_hash"] for r in held)
     if overlap:
         raise RuntimeError(f"DATA LEAKAGE: {len(overlap)} held-out hashes appear in eligible training datasets.")
-    tasks = [parse_task_answer(r["text_content"]) for r in held]
-    if any(item is None for item in tasks):
-        raise RuntimeError("One or more held-out records do not contain TASK/ANSWER fields.")
+    tasks = []
+    parsed_record_count = 0
+    for row in held:
+        parsed = parse_task_answer(row.get("text_content", ""))
+        if not parsed:
+            raise RuntimeError(f"Could not parse held-out record {row.get('id')}: expected TASK/ANSWER or Q/A fields.")
+        parsed_record_count += 1
+        tasks.extend(parsed)
+    if parsed_record_count != 101 or not tasks:
+        raise RuntimeError(f"Parser coverage failure: parsed {parsed_record_count}/101 records and {len(tasks)} question-answer items.")
     tokenizer = Path(required("CELM_TOKENIZER"))
     base = Path(required("CELM_BASE_CHECKPOINT"))
     tuned = Path(required("CELM_FINETUNED_CHECKPOINT"))
@@ -115,6 +154,8 @@ def main():
         "status": "completed",
         "held_out_dataset_id": HELD_OUT_DATASET_ID,
         "held_out_records": len(held),
+        "parsed_held_out_records": parsed_record_count,
+        "evaluation_items": len(tasks),
         "training_dataset_ids_checked": TRAIN_DATASET_IDS,
         "eligible_training_records_checked": len(train),
         "data_leakage_check": {"overlap_count": len(overlap), "passed": True},
