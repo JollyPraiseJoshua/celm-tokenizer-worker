@@ -114,6 +114,7 @@ def generate(model, tokenizer, prompt, seq_len, eos_id, max_new=100):
 
 def main():
     random.seed(SEED); torch.manual_seed(SEED); torch.set_num_threads(2)
+    print("CELM prompt format: celm-compact-v1; inference parity enabled.", flush=True)
     for p in (DATA,TOKENIZER_PATH,BASE_CHECKPOINT):
         if not p.is_file(): raise RuntimeError(f"Missing required artifact: {p}")
     rows=load_rows(); train_rows,valid_rows=split_rows(rows)
