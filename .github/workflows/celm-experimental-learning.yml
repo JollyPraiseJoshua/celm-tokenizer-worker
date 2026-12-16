@@ -1,0 +1,61 @@
+name: CELM isolated experimental learning v1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-isolated-experimental-learning
+  cancel-in-progress: false
+
+jobs:
+  experimental-learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Download exact tokenizer v0.3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+      - name: Download existing full-corpus neural checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          test -s neural-network-artifact/celm-neural-network.pt
+      - name: Verify experimental data and run isolated fine-tuning
+        env:
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_BASE_CHECKPOINT: neural-network-artifact/celm-neural-network.pt
+          CELM_EXPERIMENT_OUTPUT: experimental-learning-output
+          CELM_EXPERIMENT_EPOCHS: "12"
+          CELM_EXPERIMENT_BATCH_SIZE: "4"
+          CELM_EXPERIMENT_LR: "0.00005"
+        run: |
+          python -m py_compile experiments/train_celm_experimental_learning.py
+          python experiments/train_celm_experimental_learning.py
+      - name: Upload experimental checkpoint and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-experimental-learning-v1
+          path: experimental-learning-output/
+          if-no-files-found: error
+          retention-days: 90
