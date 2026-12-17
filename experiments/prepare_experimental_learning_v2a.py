@@ -23,15 +23,15 @@ MAX_SEQ=128
 SEED="celm-experimental-learning-v2a-20261217"
 
 def norm(s:str)->str:
-    return re.sub(r"\\s+"," ",unicodedata.normalize("NFC",s).strip()).casefold()
+    return re.sub(r"\s+"," ",unicodedata.normalize("NFC",s).strip()).casefold()
 
 def parse(text:str):
-    m=re.fullmatch(r"\\s*Question:\\s*(.*?)\\s*Answer:\\s*(.*?)\\s*",text,re.S|re.I)
+    m=re.fullmatch(r"\s*Question:\s*(.*?)\s*Answer:\s*(.*?)\s*",text,re.S|re.I)
     if not m: return None
     q,a=m.group(1).strip(),m.group(2).strip()
     if not q or not a or len(q)<12 or len(q)>260 or len(a)<35 or len(a)>900: return None
     if len(a.split())<7 or len(a.split())>130: return None
-    if re.search(r"(?:\\b(?:TODO|placeholder|lorem ipsum)\\b|\\[insert|as an ai language model)",a,re.I): return None
+    if re.search(r"(?:\b(?:TODO|placeholder|lorem ipsum)\b|\[insert|as an ai language model)",a,re.I): return None
     if len(set(norm(a).split()))<5: return None
     return q,a
 
