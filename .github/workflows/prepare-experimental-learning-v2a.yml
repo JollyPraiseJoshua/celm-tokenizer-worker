@@ -41,7 +41,7 @@ jobs:
           test -s tokenizer-artifact/celm-tokenizer.json
       - name: Prepare isolated QA-only records (read-only Supabase)
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python -m py_compile experiments/prepare_experimental_learning_v2a.py
