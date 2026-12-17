@@ -34,21 +34,21 @@ jobs:
         run: python -m pip install -r requirements-lm.txt
       - name: Download exact tokenizer v0.3
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p tokenizer-artifact
           gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
       - name: Download unchanged full-corpus base checkpoint
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p base-artifact
           gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir base-artifact
           test -s base-artifact/celm-neural-network.pt
       - name: Download isolated experimental checkpoint
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p experimental-artifact
           gh run download 49754036192 --repo "$GITHUB_REPOSITORY" --name celm-experimental-learning-v1 --dir experimental-artifact
