@@ -1,0 +1,72 @@
+name: CELM experimental learning v2-A QA epoch comparison
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/train_qa_only_epoch_comparison_v2a.py"
+      - ".github/workflows/celm-qa-epoch-comparison-v2a.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-qa-epoch-comparison-v2a
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch and dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+      - name: Download exact QA-only dataset artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p experimental-learning-v2a
+          gh run download 50092631369 --repo "$GITHUB_REPOSITORY" --name celm-experimental-learning-v2a-dataset --dir experimental-learning-v2a
+          test -s experimental-learning-v2a/train.jsonl
+          test -s experimental-learning-v2a/validation.jsonl
+      - name: Download tokenizer v0.3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+      - name: Download untouched original base checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          test -s neural-network-artifact/celm-neural-network.pt
+      - name: Verify code and train controlled QA-only epochs
+        env:
+          CELM_V2A_DATA_DIR: experimental-learning-v2a
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_BASE_CHECKPOINT: neural-network-artifact/celm-neural-network.pt
+          CELM_EPOCH_OUTPUT: qa-epoch-comparison-output
+        run: |
+          python -m py_compile experiments/celm_prompt_format.py experiments/train_celm_neural_network.py experiments/train_qa_only_epoch_comparison_v2a.py
+          python experiments/train_qa_only_epoch_comparison_v2a.py
+      - name: Upload epoch checkpoints and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-qa-only-epoch-comparison-v2a
+          path: qa-epoch-comparison-output/
+          if-no-files-found: error
+          retention-days: 90
