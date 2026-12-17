@@ -62,7 +62,7 @@ def main():
         parsed=parse(r.get("text_content") or "")
         if not parsed:
             rejected["format"]+=1; continue
-        q,a=parsed; key=(norm(q),norm(a))
+        q,a=parsed\n        q=q.replace("\\\\n", " ").strip()\n        if r["id"] in CURATED_REPAIRS:\n            q,a=CURATED_REPAIRS[r["id"]]\n        key=(norm(q),norm(a))
         if key in seen:
             rejected["duplicate"]+=1; continue
         prompt="CELM|Q:"+q+"|A:"
@@ -72,7 +72,7 @@ def main():
         seen.add(key)
         digest=hashlib.sha256((SEED+"|"+r["id"]).encode()).hexdigest()
         candidates.append({"source_id":r["id"],"source_dataset_id":r["dataset_id"],
-          "source_content_type":r["content_type"],"prompt":q,"completion":a,
+          "source_content_type":r["content_type"],"prompt":q,"completion":a,\n          "review_action":"manually_corrected" if r["id"] in CURATED_REPAIRS else "screened_no_change",
           "prompt_tokens":len(pids),"completion_tokens":len(aids),"stable_order":digest})
     candidates.sort(key=lambda x:x["stable_order"])
     selected=[]
@@ -102,23 +102,23 @@ def main():
     if len(train)!=TRAIN_TARGET or len(valid)!=VALID_TARGET:
         raise RuntimeError(f"Unexpected split: train={len(train)}, validation={len(valid)}")
     def clean(x):
-        return {k:x[k] for k in ("source_id","source_dataset_id","source_content_type","prompt","completion","prompt_tokens","completion_tokens")}
+        return {k:x[k] for k in ("source_id","source_dataset_id","source_content_type","prompt","completion","prompt_tokens","completion_tokens","review_action")}
     train=[clean(x) for x in train]; valid=[clean(x) for x in valid]
     OUT.mkdir(parents=True,exist_ok=True)
     for name,data in (("train.jsonl",train),("validation.jsonl",valid)):
         (OUT/name).write_text("".join(json.dumps(x,ensure_ascii=False)+chr(10) for x in data),encoding="utf-8")
     report={"experiment":"CELM experimental learning v2-A","status":"prepared_not_trained",
-      "capability":"complete natural-language question answering only",
+      "capability":"natural-language question answering; source includes qa and instruction_qa records in question-answer format",
       "source":{"dataset_id":SOURCE_DATASET,"approved_records_read":len(rows),
         "query_filters":["review_status=approved","quality_status=passed","content_type in (qa,instruction_qa)"],
         "reserved_101_evaluation_dataset_queried":False},
       "dataset":{"total":len(selected),"training":len(train),"validation":len(valid),
         "train_by_content_type":{k:sum(x["source_content_type"]==k for x in train) for k in sorted(set(x["source_content_type"] for x in train))},
         "validation_by_content_type":{k:sum(x["source_content_type"]==k for x in valid) for k in sorted(set(x["source_content_type"] for x in valid))},
-        "max_sequence_tokens":MAX_SEQ,"truncated_completions":0,"prompt_completion_alignment":"CELM|Q:<question>|A:<complete answer>"},
+        "max_sequence_tokens":MAX_SEQ,"truncated_completions":0,"prompt_completion_alignment":"CELM|Q:<question>|A:<complete answer>",\n        "review_actions":{"manually_corrected":sum(x["review_action"]=="manually_corrected" for x in selected),"screened_no_change":sum(x["review_action"]=="screened_no_change" for x in selected)}},
       "rejections":rejected,"tokenizer":{"version":"celm-byte-bpe-0.3","vocab_size":tok.get_vocab_size(),"retrained":False},
       "isolation":{"supabase_writes":False,"main_corpus_modified":False,"base_checkpoint_modified":False,
-        "retrieval_control_records_included":False,"reserved_101_evaluation_records_used":False},
+        "retrieval_control_records_included":False,"reserved_101_evaluation_records_used":False,"corrections_written_to_source":False},
       "records":[{"source_id":x["source_id"],"split":"train"} for x in train]+[{"source_id":x["source_id"],"split":"validation"} for x in valid]}
     (OUT/"preparation-report.json").write_text(json.dumps(report,indent=2)+chr(10),encoding="utf-8")
     print(json.dumps({"result":"success","training":len(train),"validation":len(valid),
