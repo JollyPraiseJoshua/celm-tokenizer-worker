@@ -1,0 +1,75 @@
+name: CELM QA checkpoint generation diagnostic v2-A
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/diagnose_qa_generation_v2a.py"
+      - ".github/workflows/celm-qa-generation-diagnostic-v2a.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-qa-generation-diagnostic-v2a
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch and dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+      - name: Download held-out-from-training QA validation split
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p experimental-learning-v2a
+          gh run download 50092631369 --repo "$GITHUB_REPOSITORY" --name celm-experimental-learning-v2a-dataset --dir experimental-learning-v2a
+          test -s experimental-learning-v2a/validation.jsonl
+      - name: Download tokenizer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+      - name: Download original base checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          test -s neural-network-artifact/celm-neural-network.pt
+      - name: Download experimental epoch checkpoints
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p epoch-artifact
+          gh run download 50094610682 --repo "$GITHUB_REPOSITORY" --name celm-qa-only-epoch-comparison-v2a --dir epoch-artifact
+          test -s epoch-artifact/celm-qa-only-epoch-1.pt
+          test -s epoch-artifact/celm-qa-only-epoch-3.pt
+          test -s epoch-artifact/celm-qa-only-epoch-5.pt
+      - name: Run read-only generation diagnostic
+        run: |
+          python -m py_compile experiments/celm_prompt_format.py experiments/train_celm_neural_network.py experiments/diagnose_qa_generation_v2a.py
+          python experiments/diagnose_qa_generation_v2a.py
+      - name: Upload diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-qa-generation-diagnostic-v2a
+          path: qa-generation-diagnostic/
+          if-no-files-found: error
+          retention-days: 90
