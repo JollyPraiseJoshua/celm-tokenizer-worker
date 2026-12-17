@@ -106,7 +106,7 @@ def main():
     train=[clean(x) for x in train]; valid=[clean(x) for x in valid]
     OUT.mkdir(parents=True,exist_ok=True)
     for name,data in (("train.jsonl",train),("validation.jsonl",valid)):
-        (OUT/name).write_text("".join(json.dumps(x,ensure_ascii=False)+"\\n" for x in data),encoding="utf-8")
+        (OUT/name).write_text("".join(json.dumps(x,ensure_ascii=False)+chr(10) for x in data),encoding="utf-8")
     report={"experiment":"CELM experimental learning v2-A","status":"prepared_not_trained",
       "capability":"complete natural-language question answering only",
       "source":{"dataset_id":SOURCE_DATASET,"approved_records_read":len(rows),
@@ -120,7 +120,7 @@ def main():
       "isolation":{"supabase_writes":False,"main_corpus_modified":False,"base_checkpoint_modified":False,
         "retrieval_control_records_included":False,"reserved_101_evaluation_records_used":False},
       "records":[{"source_id":x["source_id"],"split":"train"} for x in train]+[{"source_id":x["source_id"],"split":"validation"} for x in valid]}
-    (OUT/"preparation-report.json").write_text(json.dumps(report,indent=2)+"\\n",encoding="utf-8")
+    (OUT/"preparation-report.json").write_text(json.dumps(report,indent=2)+chr(10),encoding="utf-8")
     print(json.dumps({"result":"success","training":len(train),"validation":len(valid),
       "source_rows_read":len(rows),"rejections":rejected,"status":"prepared_not_trained"},indent=2),flush=True)
 
