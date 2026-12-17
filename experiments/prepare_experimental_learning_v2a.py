@@ -44,7 +44,7 @@ CURATED_REPAIRS = {
 "a661e335-9563-44eb-a73c-e84c154e4425": ("Why is community health communication important?", "Clear community health communication helps people understand health risks and make informed decisions. Use plain language, trusted local channels, culturally appropriate examples and actionable guidance, then gather feedback to check whether messages are understood and reach the groups who need them."),
 "260cc11b-44df-436e-924e-499647103f04": ("Describe a sensible method for learning cell structure.", "Study the main cell structures by linking each organelle to its function. Compare plant and animal cells, identify structures they share and those that differ, and use labelled diagrams or microscope observations to check understanding."),
 "020892e6-8ab4-420f-92be-ec8594d3c808": ("Give an example of a practical improvement involving responsible recommendation systems.", "A video service can test whether its recommendations repeatedly show users only a narrow category of content. It can measure relevance and diversity, give users controls to reset or adjust recommendations, and check for harmful feedback loops and unequal effects before deploying a change."),
-"3dcfdf29-eec7-4ab2-a55c-9b5f5e3b8c7a": ("How should risks related to technical documentation be managed?", "Keep technical documentation accurate, versioned and consistent with the actual system. Identify risks such as missing setup steps, outdated dependencies, unsafe examples or unclear recovery instructions; assign an owner, review changes, test instructions with a new user, and update documentation when the system changes.")
+"3dcfdf29-778b-4635-8602-818a6a545d2e": ("How should risks related to technical documentation be managed?", "Keep technical documentation accurate, versioned and consistent with the actual system. Identify risks such as missing setup steps, outdated dependencies, unsafe examples or unclear recovery instructions; assign an owner, review changes, test instructions with a new user, and update documentation when the system changes.")
 }
 
 
@@ -146,7 +146,8 @@ def main():
       "dataset":{"total":len(selected),"training":len(train),"validation":len(valid),
         "train_by_content_type":{k:sum(x["source_content_type"]==k for x in train) for k in sorted(set(x["source_content_type"] for x in train))},
         "validation_by_content_type":{k:sum(x["source_content_type"]==k for x in valid) for k in sorted(set(x["source_content_type"] for x in valid))},
-        "max_sequence_tokens":MAX_SEQ,"truncated_completions":0,"prompt_completion_alignment":"CELM|Q:<question>|A:<complete answer>",\n        "review_actions":{"manually_corrected":sum(x["review_action"]=="manually_corrected" for x in selected),"screened_no_change":sum(x["review_action"]=="screened_no_change" for x in selected)}},
+        "max_sequence_tokens":MAX_SEQ,"truncated_completions":0,"prompt_completion_alignment":"CELM|Q:<question>|A:<complete answer>",
+        "review_actions":{"manually_corrected":sum(x["review_action"]=="manually_corrected" for x in selected),"screened_no_change":sum(x["review_action"]=="screened_no_change" for x in selected)}},
       "rejections":rejected,"tokenizer":{"version":"celm-byte-bpe-0.3","vocab_size":tok.get_vocab_size(),"retrained":False},
       "isolation":{"supabase_writes":False,"main_corpus_modified":False,"base_checkpoint_modified":False,
         "retrieval_control_records_included":False,"reserved_101_evaluation_records_used":False,"corrections_written_to_source":False},
