@@ -15,6 +15,9 @@ TRAIN_DATASET_IDS = [
     "a8fe9d2a-768a-4a61-91b6-5e4c3bf27b98",
     "13df9c14-bcde-455d-a417-8018031a5f18",
     "2c970cf3-90cd-4f42-90c5-ee4800e4db12",
+    "bb6ffa91-beeb-415e-ab5b-ec896dbd6eb6",
+    "fbce740a-d6d5-450e-81d8-8a68bfa4a8e6",
+    "c3a4d0a1-0f9c-4d65-8f23-9a8f6b3d2e71",
 ]
 OUTPUT = Path("celm-heldout-comparison-v1.json")
 
