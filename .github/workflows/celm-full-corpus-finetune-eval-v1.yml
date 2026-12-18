@@ -55,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p finetuned-artifact
-          gh run download 49772351289 --repo "$GITHUB_REPOSITORY" --name celm-full-corpus-finetune-v1 --dir finetuned-artifact
+          gh run download 50234991568 --repo "$GITHUB_REPOSITORY" --name celm-full-corpus-finetune-v1 --dir finetuned-artifact
           test -s finetuned-artifact/celm-full-corpus-finetuned-v1.pt
 
       - name: Compare both checkpoints on the reserved 101 questions
