@@ -16,6 +16,7 @@ from tokenizers.trainers import BpeTrainer
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_OUTPUT_DIR", str(ROOT / "output")))
 VIEW = "tokenizer_training_snapshot_v1"
+BUCKET = "celm-tokenizer-artifacts"
 VERSION = os.getenv("CELM_TOKENIZER_VERSION", "celm-byte-bpe-0.3")
 EXPECTED_RECORDS = int(os.getenv("CELM_EXPECTED_RECORDS", "34075"))
 EXPECTED_CHARS = int(os.getenv("CELM_EXPECTED_CHARACTERS", "22436836"))
@@ -53,8 +54,7 @@ def norm_hash(text: str) -> str:
     normalized = unicodedata.normalize("NFC", re.sub(r"[ \t\n\r\f\v]+", " ", text.strip(" ")))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
-def fetch_rows() -> list[dict[str, Any]]:
-    client = create_client(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"))
+def fetch_rows(client) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     last_hash: str | None = None
     while True:
@@ -158,11 +158,66 @@ def train(texts: list[str]) -> tuple[Tokenizer, dict[str, Any]]:
     return tokenizer, {"vocab_size":len(tokenizer.get_vocab()),
         "special_token_ids":special_ids,"round_trip_checks":checks,"round_trip_passed":True}
 
+def persist_artifacts(client, metrics: dict[str, Any], corpus_report: dict[str, Any], merge_count: int, report: dict[str, Any]) -> dict[str, Any]:
+    tokenizer_path = OUT / "celm-tokenizer.json"
+    vocab_path = OUT / "celm-vocab.json"
+    merges_path = OUT / "celm-merges.txt"
+    report_path = OUT / "training-report.json"
+    tokenizer_bytes = tokenizer_path.read_bytes()
+    tokenizer_sha256 = hashlib.sha256(tokenizer_bytes).hexdigest()
+    prefix = f"{VERSION}/{tokenizer_sha256}"
+    objects = {
+        "tokenizer_storage_path": (f"{prefix}/celm-tokenizer.json", tokenizer_bytes, "application/json"),
+        "vocab_storage_path": (f"{prefix}/celm-vocab.json", vocab_path.read_bytes(), "application/json"),
+        "merges_storage_path": (f"{prefix}/celm-merges.txt", merges_path.read_bytes(), "text/plain"),
+        "report_storage_path": (f"{prefix}/training-report.json", report_path.read_bytes(), "application/json"),
+    }
+    storage = client.storage.from_(BUCKET)
+    for _, (path, body, content_type) in objects.items():
+        storage.upload(path, body, file_options={"content-type": content_type, "upsert": "true"})
+    # Read the tokenizer back from private Storage and verify byte-for-byte identity.
+    downloaded = storage.download(objects["tokenizer_storage_path"][0])
+    if hashlib.sha256(downloaded).hexdigest() != tokenizer_sha256:
+        raise RuntimeError("Stored tokenizer verification failed: SHA-256 mismatch.")
+    metadata = {
+        **{key: path for key, (path, _, _) in objects.items()},
+        "tokenizer_sha256": tokenizer_sha256,
+        "special_token_ids": metrics["special_token_ids"],
+        "round_trip_passed": metrics["round_trip_passed"],
+        "source_view": f"celm.{VIEW}",
+        "training_character_count": corpus_report["character_count"],
+    }
+    row = {
+        "tokenizer_version": VERSION,
+        "algorithm": "byte_level_bpe",
+        "status": "ready",
+        "base_vocab_size": 256,
+        "special_token_count": len(SPECIAL),
+        "vocab_size": metrics["vocab_size"],
+        "merge_count": merge_count,
+        "training_record_count": corpus_report["record_count"],
+        "min_pair_frequency": MIN_FREQ,
+        "metadata": metadata,
+        "trained_at": report["trained_at_utc"],
+    }
+    client.schema("celm").from_("tokenizer_versions").upsert(
+        row, on_conflict="tokenizer_version"
+    ).execute()
+    persisted = (client.schema("celm").from_("tokenizer_versions")
+        .select("tokenizer_version,status,vocab_size,metadata")
+        .eq("tokenizer_version", VERSION).limit(1).execute().data or [])
+    if len(persisted) != 1 or persisted[0]["status"] != "ready":
+        raise RuntimeError("Tokenizer metadata registration could not be verified.")
+    if persisted[0]["metadata"].get("tokenizer_sha256") != tokenizer_sha256:
+        raise RuntimeError("Tokenizer metadata SHA-256 verification failed.")
+    return metadata
+
 def main() -> int:
     if VOCAB_SIZE < 261 or MIN_FREQ < 1 or PAGE_SIZE < 1:
         raise RuntimeError("Invalid vocabulary size, minimum frequency, or page size.")
     print(f"Training {VERSION} from celm.{VIEW}")
-    rows = fetch_rows()
+    client = create_client(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"))
+    rows = fetch_rows(client)
     texts, corpus_report = validate(rows)
     print("Corpus integrity checks passed.")
     tokenizer, metrics = train(texts)
@@ -185,8 +240,10 @@ def main() -> int:
                  "Validation and held-out test records are not fetched.",
                  "Review artifacts before database persistence or language-model training."]}
     (OUT/"training-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False )+"\n",encoding="utf-8")
+    storage_metadata = persist_artifacts(client, metrics, corpus_report, merge_count, report)
     print(json.dumps({"records":len(rows),"characters":corpus_report["character_count"],
-                      "vocab_size":metrics["vocab_size"],"merge_count":merge_count},indent=2))
+                      "vocab_size":metrics["vocab_size"],"merge_count":merge_count,
+                      "storage_persisted":True,"tokenizer_sha256":storage_metadata["tokenizer_sha256"]},indent=2))
     return 0
 
 if __name__ == "__main__":
