@@ -1,4 +1,5 @@
 name: Train CELM tokenizer
+# Retry after repairing and independently verifying the training snapshot.
 
 on:
   push:
