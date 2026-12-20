@@ -13,11 +13,12 @@ from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_LM_OUTPUT_DIR", str(ROOT / "lm-output")))
-DATASET_ID = "05ed0fa6-6e6f-42ad-80d9-415c87abbc8f"
+TRAIN_TABLE = "tokenizer_training_snapshot_v1"
+VALID_TABLE = "tokenizer_validation_snapshot_v1"
+EXPECTED_TRAIN_RECORDS = 87273
+EXPECTED_VALID_RECORDS = 3741
 TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 BUCKET = "celm-tokenizer-artifacts"
-TRAIN_LIMIT = int(os.getenv("CELM_LM_TRAIN_LIMIT", "512"))
-VALID_LIMIT = int(os.getenv("CELM_LM_VALID_LIMIT", "64"))
 SEQ_LEN = int(os.getenv("CELM_LM_SEQUENCE_LENGTH", "128"))
 EPOCHS = int(os.getenv("CELM_LM_EPOCHS", "2"))
 SEED = 20261208
@@ -59,40 +60,45 @@ def load_tokenizer(client) -> Tokenizer:
             raise RuntimeError(f"Unexpected {token} token ID: {actual}; registry says {special_ids.get(token)}.")
     return tokenizer
 
-def load_records(client):
+def load_snapshot(client, table_name, expected_count):
     rows, offset, page_size = [], 0, 1000
     while True:
-        response = (client.schema("celm").from_("training_examples")
-            .select("text_content,content_hash,pretraining_split,review_status,quality_status")
-            .eq("dataset_id", DATASET_ID)
-            .in_("pretraining_split", ["train", "validation"])
-            .eq("review_status", "approved").eq("quality_status", "passed")
-            .order("id").range(offset, offset + page_size - 1).execute())
+        response = (client.schema("celm").from_(table_name)
+            .select("text_content,content_hash,char_count")
+            .order("content_hash").range(offset, offset + page_size - 1).execute())
         page = response.data or []
         rows.extend(page)
         if len(page) < page_size:
             break
         offset += page_size
-    # Deduplicate by the already stored content hash. Keep splits separate.
+    if len(rows) != expected_count:
+        raise RuntimeError(
+            f"{table_name} record count changed: expected {expected_count}, found {len(rows)}."
+        )
     seen = set()
-    unique = {"train": [], "validation": []}
+    texts = []
     for row in rows:
-        split, digest, text = row.get("pretraining_split"), row.get("content_hash"), row.get("text_content")
-        if split not in unique or not isinstance(text, str) or not text.strip():
-            continue
+        digest, text = row.get("content_hash"), row.get("text_content")
         if not isinstance(digest, str) or len(digest) != 64:
-            raise RuntimeError("A selected record has a missing or malformed content hash.")
-        key = (split, digest)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique[split].append(text)
-    if len(unique["train"]) < TRAIN_LIMIT or len(unique["validation"]) < VALID_LIMIT:
-        raise RuntimeError("Not enough unique approved records for the requested pilot sample.")
-    rng = random.Random(SEED)
-    rng.shuffle(unique["train"])
-    rng.shuffle(unique["validation"])
-    return unique["train"][:TRAIN_LIMIT], unique["validation"][:VALID_LIMIT], len(rows)
+            raise RuntimeError(f"{table_name} contains a malformed content hash.")
+        if digest in seen:
+            raise RuntimeError(f"{table_name} contains duplicate content hashes.")
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError(f"{table_name} contains empty text.")
+        if int(row.get("char_count") or -1) != len(text):
+            raise RuntimeError(f"{table_name} contains an incorrect character count.")
+        seen.add(digest)
+        texts.append(text)
+    return texts
+
+def load_records(client):
+    train = load_snapshot(client, TRAIN_TABLE, EXPECTED_TRAIN_RECORDS)
+    validation = load_snapshot(client, VALID_TABLE, EXPECTED_VALID_RECORDS)
+    overlap = len(set(train).intersection(validation))
+    if overlap:
+        raise RuntimeError(f"Training and validation contain {overlap} identical texts.")
+    return train, validation
+
 
 def encode_blocks(tokenizer, texts):
     blocks = []
@@ -192,18 +198,18 @@ def generate_sample(model, tokenizer, prompt, max_new_tokens=64):
     }
 
 def main():
-    if min(TRAIN_LIMIT, VALID_LIMIT, SEQ_LEN, EPOCHS) < 1:
-        raise RuntimeError("Pilot limits, sequence length, and epochs must be positive.")
+    if min(SEQ_LEN, EPOCHS) < 1:
+        raise RuntimeError("Sequence length and epochs must be positive.")
     random.seed(SEED); torch.manual_seed(SEED)
     torch.set_num_threads(2)
     device = torch.device("cpu")
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
     tokenizer = load_tokenizer(client)
-    train_texts, valid_texts, fetched_count = load_records(client)
+    train_texts, valid_texts = load_records(client)
     train_blocks = encode_blocks(tokenizer, train_texts)
     valid_blocks = encode_blocks(tokenizer, valid_texts)
-    train_loader = DataLoader(Blocks(train_blocks), batch_size=8, shuffle=True)
-    valid_loader = DataLoader(Blocks(valid_blocks), batch_size=8)
+    train_loader = DataLoader(Blocks(train_blocks), batch_size=16, shuffle=True)
+    valid_loader = DataLoader(Blocks(valid_blocks), batch_size=16)
     model = TinyGPT(tokenizer.get_vocab_size(), SEQ_LEN).to(device)
     model.eval()
     with torch.no_grad():
@@ -263,11 +269,11 @@ def main():
         "sequence_length": SEQ_LEN, "width": 128, "layers": 2, "heads": 4,
         "pad_token_id": PAD_ID, "eos_token_id": EOS_ID}}, OUT / "celm-tiny-lm.pt")
     report = {
-        "experiment": "CELM tiny next-token language-model pilot",
+        "experiment": "CELM full-corpus first next-token language-model training run",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "dataset_id": DATASET_ID, "dataset_name": "CELM Question Answer and Instruction Pilot v0.1",
+        "training_snapshot": TRAIN_TABLE, "validation_snapshot": VALID_TABLE,
         "tokenizer_version": TOKENIZER_VERSION, "tokenizer_vocab_size": tokenizer.get_vocab_size(),
-        "records_fetched_from_approved_splits": fetched_count,
+        "records_fetched_from_verified_snapshots": {"train": len(train_texts), "validation": len(valid_texts)},
         "unique_sample_records": {"train": len(train_texts), "validation": len(valid_texts)},
         "token_blocks": {"train": len(train_blocks), "validation": len(valid_blocks)},
         "sequence_length": SEQ_LEN, "epochs": EPOCHS, "seed": SEED,
@@ -284,9 +290,10 @@ def main():
         "held_out_evaluation_set_used": False, "test_split_read": False,
         "database_write_performed": False, "model_weights_persisted_to_database": False,
         "limitations": [
-            "Small CPU pilot only; not a production CELM model.",
+            "Full-corpus first training run on a small CPU model; not a production CELM model.",
             "Validation loss measures next-token prediction, not factual accuracy or instruction-following quality.",
-            "No held-out test examples were read; do not use this result as final model evaluation."
+            "No held-out test examples were read; do not use this result as final model evaluation.",
+            "One full-corpus epoch is an initial training run; further epochs may be needed after reviewing loss and generations."
         ]
     }
     (OUT / "lm-pilot-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
