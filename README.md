@@ -8,19 +8,20 @@ A GitHub Actions worker for training CELM's first English byte-level BPE tokeniz
 - Fetches corpus text at runtime; no dataset text or credentials are committed.
 - Verifies the expected record count, character count, normalized SHA-256 hashes, duplicate hashes, and initial token IDs.
 - Exports tokenizer artifacts and an audit report as a GitHub Actions artifact.
-- Does not write tokens, merges, or status changes back to Supabase.
+- Persists versioned tokenizer artifacts in the private `celm-tokenizer-artifacts` Supabase Storage bucket and registers metadata in `celm.tokenizer_versions` after verifying the uploaded tokenizer SHA-256.
 - Committing these files does not start training. Training starts only when you manually run the workflow.
 
-## Prepared CELM baseline
+## Trained CELM tokenizer
 
-- Tokenizer version: `celm-byte-bpe-0.1-dev`
+- Tokenizer version: `celm-byte-bpe-0.3`
 - Algorithm: byte-level BPE
-- Source: `celm.tokenizer_training_corpus_v1`
-- Expected corpus: 22,682 records and 6,946,012 characters
-- Initial vocabulary: 256 byte tokens + 5 reserved special tokens = 261
-- Existing database state: draft, 0 merges, 0 trained records
+- Source: `celm.tokenizer_training_snapshot_v1`
+- Verified corpus: 87,273 records and 70,620,598 characters
+- Vocabulary: 32,000 tokens (256 byte tokens and 5 reserved special tokens before learned merges)
+- Learned merges: 31,735
+- Special-token IDs: `<|endoftext|>` 0, `<|pad|>` 1, `<|unk|>` 2, `<|bos|>` 3, `<|eos|>` 4
 
-The worker stops if the source differs from this baseline. Update expected values deliberately if the approved corpus changes.
+The worker stops if the prepared snapshot differs from the expected record or character counts or fails integrity checks.
 
 ## GitHub Actions secrets
 
@@ -46,7 +47,7 @@ Keep the service-role key secret. Never commit it or print it in logs. It is use
 - `celm-merges.txt`
 - `training-report.json`
 
-Review the artifacts before any database persistence or downstream model training.
+The worker persists the artifacts under a versioned SHA-256 path and records the paths, vocabulary size, merge count, and special-token IDs in `celm.tokenizer_versions`.
 
 ## Local run
 
@@ -70,7 +71,8 @@ A small, CPU-only next-token prediction experiment is provided separately:
 - Script: `experiments/train_tiny_lm.py`
 - Workflow: `.github/workflows/train-tiny-lm.yml`
 - Dependencies: `requirements-lm.txt`
-- Uses the private persisted tokenizer artifact `celm-byte-bpe-0.1-dev`.
+- Loads `celm-byte-bpe-0.3` from the private Supabase Storage bucket through the `celm.tokenizer_versions` registry, verifies the tokenizer SHA-256, and checks the 32,000-token vocabulary and special-token IDs.
+- Runs `experiments/test_tokenizer_integration.py` before any model training to verify text round trips, token ID bounds, embedding/output dimensions, and finite network logits.
 - Reads only approved, quality-passed `train` and `validation` rows from the 25,000-record Q&A pilot dataset.
 - Defaults to 512 training records, 64 validation records, sequence length 128, and 2 epochs.
 - Deduplicates using stored content hashes within each split.
