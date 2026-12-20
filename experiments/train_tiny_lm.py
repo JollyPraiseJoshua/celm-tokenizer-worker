@@ -14,9 +14,8 @@ from tokenizers import Tokenizer
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_LM_OUTPUT_DIR", str(ROOT / "lm-output")))
 DATASET_ID = "05ed0fa6-6e6f-42ad-80d9-415c87abbc8f"
-TOKENIZER_VERSION = "celm-byte-bpe-0.1-dev"
+TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 BUCKET = "celm-tokenizer-artifacts"
-TOKENIZER_PATH = "celm-byte-bpe-0.1-dev/ba64d4716f14f401a63b9bf6571317b183df5d50111269af40cfedb7eb027f06/celm-tokenizer.json"
 TRAIN_LIMIT = int(os.getenv("CELM_LM_TRAIN_LIMIT", "512"))
 VALID_LIMIT = int(os.getenv("CELM_LM_VALID_LIMIT", "64"))
 SEQ_LEN = int(os.getenv("CELM_LM_SEQUENCE_LENGTH", "128"))
@@ -31,16 +30,33 @@ def required(name: str) -> str:
     return value
 
 def load_tokenizer(client) -> Tokenizer:
-    raw = client.storage.from_(BUCKET).download(TOKENIZER_PATH)
+    rows = (client.schema("celm").from_("tokenizer_versions")
+        .select("tokenizer_version,status,vocab_size,metadata")
+        .eq("tokenizer_version", TOKENIZER_VERSION).limit(1).execute().data or [])
+    if len(rows) != 1 or rows[0]["status"] != "ready":
+        raise RuntimeError(f"Tokenizer {TOKENIZER_VERSION} is not registered as ready.")
+    metadata = rows[0].get("metadata") or {}
+    path = metadata.get("tokenizer_storage_path")
+    expected_sha = metadata.get("tokenizer_sha256")
+    expected_vocab = int(rows[0]["vocab_size"])
+    special_ids = metadata.get("special_token_ids") or {}
+    if not path or not expected_sha:
+        raise RuntimeError("Tokenizer registry is missing its artifact path or SHA-256.")
+    raw = client.storage.from_(BUCKET).download(path)
+    import hashlib
+    if hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise RuntimeError("Downloaded tokenizer SHA-256 does not match its registry.")
     local = OUT / "celm-tokenizer.json"
     OUT.mkdir(parents=True, exist_ok=True)
     local.write_bytes(raw)
     tokenizer = Tokenizer.from_file(str(local))
-    if tokenizer.get_vocab_size() != 19474:
-        raise RuntimeError(f"Unexpected tokenizer vocabulary size: {tokenizer.get_vocab_size()}")
-    for token, expected in (("<|pad|>", PAD_ID), ("<|eos|>", EOS_ID)):
-        if tokenizer.token_to_id(token) != expected:
-            raise RuntimeError(f"Unexpected {token} token ID")
+    if tokenizer.get_vocab_size() != expected_vocab or expected_vocab != 32000:
+        raise RuntimeError(f"Tokenizer vocabulary mismatch: expected 32000, got {tokenizer.get_vocab_size()}.")
+    required_ids = {"<|endoftext|>": 0, "<|pad|>": PAD_ID, "<|unk|>": 2, "<|bos|>": 3, "<|eos|>": EOS_ID}
+    for token, expected in required_ids.items():
+        actual = tokenizer.token_to_id(token)
+        if actual != expected or special_ids.get(token) != expected:
+            raise RuntimeError(f"Unexpected {token} token ID: {actual}; registry says {special_ids.get(token)}.")
     return tokenizer
 
 def load_records(client):
