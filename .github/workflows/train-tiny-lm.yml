@@ -1,5 +1,10 @@
 name: CELM tiny language-model pilot
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/train-tiny-lm.yml'
+      - 'experiments/train_tiny_lm.py'
   workflow_dispatch:
 permissions:
   contents: read
