@@ -94,10 +94,22 @@ def load_snapshot(client, table_name, expected_count):
 def load_records(client):
     train = load_snapshot(client, TRAIN_TABLE, EXPECTED_TRAIN_RECORDS)
     validation = load_snapshot(client, VALID_TABLE, EXPECTED_VALID_RECORDS)
-    overlap = len(set(train).intersection(validation))
-    if overlap:
-        raise RuntimeError(f"Training and validation contain {overlap} identical texts.")
-    return train, validation
+    train_texts = set(train)
+    original_validation_count = len(validation)
+    # Keep the full training corpus intact. Remove exact train/validation
+    # duplicates from validation at load time so validation remains independent.
+    validation = [text for text in validation if text not in train_texts]
+    overlap_count = original_validation_count - len(validation)
+    if not validation:
+        raise RuntimeError("No independent validation records remain after overlap filtering.")
+    split_stats = {
+        "train_records_loaded": len(train),
+        "validation_records_loaded": original_validation_count,
+        "train_validation_overlap_removed": overlap_count,
+        "validation_records_retained": len(validation)
+    }
+    print(json.dumps({"split_integrity": split_stats}), flush=True)
+    return train, validation, split_stats
 
 
 def encode_blocks(tokenizer, texts):
@@ -205,7 +217,7 @@ def main():
     device = torch.device("cpu")
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
     tokenizer = load_tokenizer(client)
-    train_texts, valid_texts = load_records(client)
+    train_texts, valid_texts, split_stats = load_records(client)
     train_blocks = encode_blocks(tokenizer, train_texts)
     valid_blocks = encode_blocks(tokenizer, valid_texts)
     train_loader = DataLoader(Blocks(train_blocks), batch_size=16, shuffle=True)
@@ -273,7 +285,8 @@ def main():
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "training_snapshot": TRAIN_TABLE, "validation_snapshot": VALID_TABLE,
         "tokenizer_version": TOKENIZER_VERSION, "tokenizer_vocab_size": tokenizer.get_vocab_size(),
-        "records_fetched_from_verified_snapshots": {"train": len(train_texts), "validation": len(valid_texts)},
+        "records_fetched_from_verified_snapshots": {"train": len(train_texts), "validation": split_stats["validation_records_loaded"]},
+        "split_integrity": split_stats,
         "unique_sample_records": {"train": len(train_texts), "validation": len(valid_texts)},
         "token_blocks": {"train": len(train_blocks), "validation": len(valid_blocks)},
         "sequence_length": SEQ_LEN, "epochs": EPOCHS, "seed": SEED,
