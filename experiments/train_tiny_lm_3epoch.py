@@ -1,3 +1,4 @@
+# Trigger the dedicated three-epoch comparison workflow on this commit.
 #!/usr/bin/env python3
 """Small, isolated CELM next-token LM experiment. Reads Supabase; writes only local artifacts."""
 from __future__ import annotations
