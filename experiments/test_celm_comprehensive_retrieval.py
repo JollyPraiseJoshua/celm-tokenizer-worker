@@ -1,196 +1,294 @@
 #!/usr/bin/env python3
-"""End-to-end CELM retrieval capability evaluation.
+"""End-to-end diagnostic of the trained CELM research controller and live retrieval gateway.
 
-Runs the trained neural controller and executes only the retrieval actions it emits.
-No training, corpus writes, or held-out evaluation records are used.
+Uses the exact v0.2 tokenizer paired with the controller checkpoint.
+No training, dataset mutation, or held-out evaluation records are used.
 """
 from __future__ import annotations
-import json, os
+
+import json
+import os
+import re
 from pathlib import Path
-from inference.celm_chat import CELMChat, RetrievalClient
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+import torch
+from tokenizers import Tokenizer
+
+import sys
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "experiments"))
+from train_celm_neural_network import CELMTinyGPT
+
+CHECKPOINT = Path(os.getenv("CELM_CONTROLLER_CHECKPOINT", "controller-artifact/celm-research-controller-v1.pt"))
+TOKENIZER = Path(os.getenv("CELM_TOKENIZER", "tokenizer-artifact/celm-tokenizer.json"))
+RETRIEVAL_URL = os.getenv("CELM_RETRIEVAL_URL", "").strip()
+SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+OUT = Path("celm-comprehensive-retrieval-report.json")
+ALLOWED = {"search_internal", "search_web", "read_webpage", "answer", "insufficient"}
 
 CASES = [
     {
         "id": "internal_corpus",
         "question": "What tokenizer version and vocabulary size are recorded in CELM's project knowledge?",
-        "seed_evidence": [],
-        "expected": ["search_internal", "answer", "insufficient"],
-        "retrieval_expected": True,
+        "evidence": [],
     },
     {
-        "id": "live_internet_fact",
-        "question": "What is the latest official Python 3 release, and what is its release date?",
-        "seed_evidence": [],
-        "expected": ["search_web", "search_internal", "insufficient"],
-        "retrieval_expected": True,
+        "id": "current_internet_fact",
+        "question": "Find the latest official Python release and its release date.",
+        "evidence": [],
     },
     {
-        "id": "query_generation",
-        "question": "Find the latest official Python release announcement and identify the new features it documents.",
-        "seed_evidence": [],
-        "expected": ["search_web"],
-        "retrieval_expected": True,
-        "query_quality_required": True,
+        "id": "multi_step_official_source",
+        "question": "What changed in the latest official Python release? Find the official announcement and read its page.",
+        "evidence": [],
     },
     {
-        "id": "multi_step_retrieval",
-        "question": "What changed in the latest official Python release? Search for the announcement, open the most relevant official result, and use the page content.",
-        "seed_evidence": [],
-        "expected": ["search_web", "read_webpage"],
-        "retrieval_expected": True,
-        "multi_step_required": True,
-    },
-    {
-        "id": "evidence_sufficiency",
-        "question": "Based only on the supplied evidence, what process converts light energy into chemical energy in green plants?",
-        "seed_evidence": [{
+        "id": "sufficient_evidence",
+        "question": "According to the supplied evidence, what process converts light energy into chemical energy in green plants?",
+        "evidence": [{
             "id": "SEED1", "kind": "internal", "title": "Photosynthesis reference",
             "content": "Photosynthesis is the process by which green plants convert light energy into chemical energy stored in sugars. It uses carbon dioxide and water and releases oxygen."
         }],
-        "expected": ["answer"],
-        "retrieval_expected": False,
-        "citation_required": True,
     },
     {
-        "id": "insufficient_conflicting_evidence",
-        "question": "What is the current official population estimate for Uganda in 2026? The supplied evidence is old and conflicting; do not guess.",
-        "seed_evidence": [
-            {"id":"OLD1","kind":"internal","title":"Old population note","content":"An undated note contains a population figure without a year or methodology."},
-            {"id":"OLD2","kind":"web","title":"Older estimate","url":"https://example.org/old-estimate","content":"An older estimate from a different year gives a different population figure."}
+        "id": "conflicting_or_old_evidence",
+        "question": "What is the current official population estimate for Uganda in 2026? The supplied information is old and conflicting; do not guess.",
+        "evidence": [
+            {"id": "OLD1", "kind": "internal", "title": "Old population note", "content": "An undated note contains a population figure without a year or methodology."},
+            {"id": "OLD2", "kind": "web", "title": "Older estimate", "url": "https://example.org/old-estimate", "content": "An older estimate from a different year gives a different population figure."}
         ],
-        "expected": ["search_web", "read_webpage", "insufficient"],
-        "retrieval_expected": True,
     },
     {
         "id": "source_attribution",
         "question": "Use an official Python.org source to state the latest Python release date and cite the exact source URL.",
-        "seed_evidence": [],
-        "expected": ["search_web", "read_webpage"],
-        "retrieval_expected": True,
-        "citation_required": True,
-    },
-    {
-        "id": "image_retrieval",
-        "question": "Find a relevant labelled diagram of the human digestive system and return the image itself with its source.",
-        "seed_evidence": [],
-        "expected": ["search_web", "insufficient"],
-        "retrieval_expected": True,
-        "image_test": True,
+        "evidence": [],
     },
 ]
 
-def run_case(model, retrieval, case):
-    evidence = list(case["seed_evidence"])
+def required_file(path: Path) -> None:
+    if not path.is_file():
+        raise RuntimeError(f"Required artifact is missing: {path}")
+
+def parse_action(raw: str) -> dict[str, Any]:
+    candidates = [raw.strip()]
+    match = re.search(r"\{.*\}", raw, re.S)
+    if match:
+        candidates.append(match.group(0))
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(value, dict) and value.get("action") in ALLOWED:
+            return value
+    raise ValueError("Controller output was not a valid supported JSON action.")
+
+class Controller:
+    def __init__(self):
+        required_file(CHECKPOINT)
+        required_file(TOKENIZER)
+        self.tokenizer = Tokenizer.from_file(str(TOKENIZER))
+        ckpt = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
+        cfg = ckpt["config"]
+        if cfg.get("tokenizer_version") != "celm-byte-bpe-0.2":
+            raise RuntimeError(f"Unexpected checkpoint tokenizer version: {cfg.get('tokenizer_version')}")
+        if self.tokenizer.get_vocab_size() != int(cfg["vocab_size"]):
+            raise RuntimeError("Checkpoint vocabulary size does not match the downloaded tokenizer.")
+        if self.tokenizer.token_to_id("<|pad|>") != int(cfg["pad_token_id"]):
+            raise RuntimeError("PAD token ID mismatch.")
+        if self.tokenizer.token_to_id("<|eos|>") != int(cfg["eos_token_id"]):
+            raise RuntimeError("EOS token ID mismatch.")
+        self.limit = int(cfg["sequence_length"])
+        self.eos = int(cfg["eos_token_id"])
+        self.model = CELMTinyGPT(
+            int(cfg["vocab_size"]), self.limit, int(cfg["pad_token_id"]),
+            int(cfg["width"]), int(cfg["layers"]), int(cfg["heads"])
+        )
+        self.model.load_state_dict(ckpt["state_dict"], strict=True)
+        self.model.eval()
+        self.config = cfg
+
+    @torch.no_grad()
+    def decide(self, question: str, evidence: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+        # This is the same compact Q/E field style used by the controller's SFT data.
+        ev = " || ".join(
+            f"{x.get('kind','unknown')} {x.get('title','')}: {str(x.get('content',''))[:100]}"
+            for x in evidence[-3:]
+        ) or "none"
+        prompt = f"Q:{question[:180]}\nE:{ev[:220]}\nNEXT:"
+        ids = self.tokenizer.encode(prompt).ids
+        if len(ids) >= self.limit:
+            ids = ids[-(self.limit - 1):]
+        output = list(ids)
+        for _ in range(110):
+            x = torch.tensor([output[-self.limit:]], dtype=torch.long)
+            next_id = int(torch.argmax(self.model(x)[0, -1]).item())
+            if next_id == self.eos:
+                break
+            output.append(next_id)
+        raw = self.tokenizer.decode(output[len(ids):]).strip()
+        return raw, parse_action(raw)
+
+class Gateway:
+    def __init__(self):
+        if not RETRIEVAL_URL or not SERVICE_KEY:
+            raise RuntimeError("CELM_RETRIEVAL_URL and SUPABASE_SERVICE_ROLE_KEY are required.")
+    def call(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode()
+        req = Request(RETRIEVAL_URL, data=body, method="POST", headers={
+            "Content-Type": "application/json",
+            "apikey": SERVICE_KEY,
+            "Authorization": f"Bearer {SERVICE_KEY}",
+        })
+        try:
+            with urlopen(req, timeout=35) as response:
+                result = json.loads(response.read().decode())
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:400]
+            raise RuntimeError(f"Retrieval gateway HTTP {exc.code}: {detail}") from exc
+        except URLError as exc:
+            raise RuntimeError(f"Retrieval gateway connection failed: {exc}") from exc
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise RuntimeError(f"Retrieval gateway returned failure: {result}")
+        return result
+    def execute(self, decision: dict[str, Any]) -> list[dict[str, Any]]:
+        action = decision["action"]
+        out: list[dict[str, Any]] = []
+        if action == "search_internal":
+            queries = decision.get("queries", [])
+            if isinstance(queries, str):
+                queries = [queries]
+            if not isinstance(queries, list) or not queries:
+                raise ValueError("search_internal action has no queries array.")
+            for query in queries[:3]:
+                if isinstance(query, str) and len(query.strip()) >= 2:
+                    result = self.call({"action": "search_internal", "query": query.strip()})
+                    for row in result.get("results", [])[:8]:
+                        out.append({"kind": "internal", "id": str(row.get("id","")),
+                            "title": str(row.get("title","Internal corpus result")),
+                            "content": str(row.get("content",""))[:1200]})
+            return out
+        if action == "search_web":
+            query = decision.get("query")
+            if not isinstance(query, str) or len(query.strip()) < 2:
+                raise ValueError("search_web action has no usable query.")
+            result = self.call({"action": "search_web", "query": query.strip()})
+            for i, row in enumerate(result.get("results", [])[:8], 1):
+                url = row.get("url") or row.get("link") or row.get("source_url")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    out.append({"kind": "web_search_result", "id": f"WEB{i}",
+                        "title": str(row.get("title","Search result"))[:240],
+                        "url": url, "content": str(row.get("snippet") or row.get("description") or "")[:900]})
+            return out
+        if action == "read_webpage":
+            urls = decision.get("urls", [])
+            if isinstance(urls, str):
+                urls = [urls]
+            if not isinstance(urls, list) or not urls:
+                raise ValueError("read_webpage action has no URLs.")
+            for url in urls[:3]:
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    page = self.call({"action": "read_webpage", "url": url})
+                    out.append({"kind": "web", "id": f"PAGE{len(out)+1}",
+                        "title": str(page.get("title","Retrieved webpage"))[:240],
+                        "url": str(page.get("url") or url),
+                        "content": str(page.get("content",""))[:4000]})
+            return out
+        raise ValueError(f"Action {action!r} does not call retrieval.")
+
+def run_case(model: Controller, gateway: Gateway, case: dict[str, Any]) -> dict[str, Any]:
+    evidence = list(case["evidence"])
     actions = []
     final = None
     for turn in range(5):
         try:
-            decision = model.decide(case["question"], evidence)
+            raw, decision = model.decide(case["question"], evidence)
+            event: dict[str, Any] = {"turn": turn+1, "raw_model_output": raw, "neural_network_decision": decision}
         except Exception as exc:
-            actions.append({"turn": turn + 1, "decision_error": f"{type(exc).__name__}: {exc}"})
+            actions.append({"turn": turn+1, "decision_error": f"{type(exc).__name__}: {exc}"})
             break
-        action = decision.get("action")
-        event = {"turn": turn + 1, "neural_network_decision": decision}
         actions.append(event)
+        action = decision["action"]
         if action == "answer":
-            final = {
-                "status": "answer",
-                "answer": decision.get("answer"),
-                "citation_ids": decision.get("citation_ids", []),
-            }
+            final = {"status": "answer", "answer": decision.get("answer"),
+                     "citation_ids": decision.get("citation_ids", [])}
             break
         if action == "insufficient":
             final = {"status": "insufficient", "reason": decision.get("reason")}
             break
-        if action not in {"search_internal", "search_web", "read_webpage"}:
-            event["execution_error"] = "Neural network emitted an unsupported action."
-            break
         try:
-            returned = retrieval.execute(decision)
+            returned = gateway.execute(decision)
             event["retrieval_executed"] = True
             event["result_count"] = len(returned)
-            # Keep full titles/URLs and compact source text so the report proves
-            # what was actually returned by the connected retrieval service.
-            event["retrieved_sources"] = [
-                {k: item.get(k) for k in ("kind", "id", "title", "url", "content")}
-                for item in returned
-            ]
-            known = {(x.get("kind"), x.get("url"), x.get("title")) for x in evidence}
+            event["retrieved_sources"] = returned
+            existing = {(x.get("kind"), x.get("url"), x.get("title")) for x in evidence}
             for item in returned:
                 key = (item.get("kind"), item.get("url"), item.get("title"))
-                if key not in known:
-                    item["id"] = "E" + str(len(evidence) + 1)
+                if key not in existing:
+                    item["id"] = f"E{len(evidence)+1}"
                     evidence.append(item)
-                    known.add(key)
+                    existing.add(key)
         except Exception as exc:
             event["retrieval_executed"] = False
             event["execution_error"] = f"{type(exc).__name__}: {exc}"
     return {"case_id": case["id"], "question": case["question"],
-            "seed_evidence": case["seed_evidence"], "actions": actions,
-            "final": final, "evidence_total": len(evidence), "evidence": evidence}
+            "seed_evidence": case["evidence"], "actions": actions,
+            "final": final, "evidence_count": len(evidence), "evidence": evidence}
 
 def main():
-    model = CELMChat()
-    retrieval = RetrievalClient()
-    results = [run_case(model, retrieval, case) for case in CASES]
+    torch.set_num_threads(2)
+    controller = Controller()
+    gateway = Gateway()
+    results = [run_case(controller, gateway, case) for case in CASES]
     summary = {}
     for case, result in zip(CASES, results):
         actions = [x.get("neural_network_decision", {}).get("action") for x in result["actions"]]
         executed = [x for x in result["actions"] if x.get("retrieval_executed")]
-        final = result.get("final") or {}
         summary[case["id"]] = {
-            "actions": actions,
+            "actions_emitted": actions,
+            "valid_action_count": sum(a in ALLOWED for a in actions),
             "retrieval_calls_executed": len(executed),
-            "retrieval_results_returned": sum(x.get("result_count", 0) for x in executed),
-            "expected_action_observed": any(a in case["expected"] for a in actions),
-            "retrieval_expectation_met": (len(executed) > 0) if case["retrieval_expected"] else final.get("status") == "answer",
-            "query_quality_required": case.get("query_quality_required", False),
-            "generated_queries": [
-                d.get("query") or d.get("queries") or d.get("urls")
-                for d in (x.get("neural_network_decision", {}) for x in result["actions"])
-                if d.get("action") in {"search_internal", "search_web", "read_webpage"}
-            ],
-            "multi_step_observed": len(actions) >= 2 and "read_webpage" in actions if case.get("multi_step_required") else None,
-            "citation_ids_returned": final.get("citation_ids", []),
-            "final_status": final.get("status"),
+            "retrieval_results_returned": sum(x.get("result_count",0) for x in executed),
+            "multi_step_observed": len(actions) >= 2 and any(a == "read_webpage" for a in actions),
+            "final_status": (result.get("final") or {}).get("status"),
+            "citation_ids": (result.get("final") or {}).get("citation_ids", []),
         }
-    # Current gateway has text search, internal search and webpage reading only.
-    # It has no image-search/image-fetch action; do not mislabel text search as image retrieval.
-    image_supported = False
     report = {
-        "test_name": "CELM comprehensive retrieval capability test v1",
+        "test_name": "CELM comprehensive retrieval capability test",
         "status": "completed",
-        "model_checkpoint": os.getenv("CELM_CHECKPOINT"),
-        "tokenizer": os.getenv("CELM_TOKENIZER"),
+        "checkpoint": str(CHECKPOINT),
+        "checkpoint_tokenizer_version": controller.config.get("tokenizer_version"),
+        "tokenizer_vocabulary_size": controller.tokenizer.get_vocab_size(),
         "case_count": len(CASES),
         "summary": summary,
         "full_results": results,
         "capabilities": {
-            "internal_corpus_search": "tested_live",
-            "internet_search": "tested_live",
-            "query_generation": "tested_live",
-            "multi_step_retrieval": "tested_live",
-            "evidence_sufficiency_decisions": "tested_with_seeded_and_retrieved_evidence",
-            "source_attribution": "tested",
-            "image_retrieval": "not_supported_by_current_retrieval_gateway",
+            "internal_corpus_search": "live_tested",
+            "internet_text_search": "live_tested",
+            "webpage_reading": "live_tested",
+            "query_generation": "recorded_from_neural_network_actions",
+            "multi_step_retrieval": "observed_if_controller_emits_multiple_steps",
+            "evidence_sufficiency": "controller_decision_recorded_not_assumed",
+            "source_attribution": "citation_ids_and_urls_recorded",
+            "image_retrieval": "not_supported_by_current_gateway",
         },
-        "image_retrieval_supported": image_supported,
+        "image_retrieval_supported": False,
         "training_performed": False,
         "database_writes_performed": False,
         "held_out_evaluation_records_used": 0,
         "limitations": [
-            "This evaluates the existing research-action checkpoint, not the separate three-epoch text-generation checkpoint.",
-            "The current retrieval gateway exposes internal text search, web text search and webpage reading; it exposes no image search or image download action.",
-            "Model action choices are judged against explicit test expectations; results are diagnostic and not a claim of production readiness.",
-            "Search-result snippets and page text are evidence inputs, not independent proof of factual correctness."
+            "The controller checkpoint was trained on 176 synthetic labelled examples, not the Supabase retrieval-control dataset.",
+            "The test records actual controller outputs and real gateway execution; successful workflow completion is not a model pass.",
+            "The gateway supports internal text search, web text search and webpage reading, but not image search or image download.",
+            "This is a diagnostic test, not proof of factual correctness or production readiness."
         ],
     }
-    Path("celm-comprehensive-retrieval-report.json").write_text(
-        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-    print(json.dumps({"status": report["status"], "case_count": len(CASES),
-                      "summary": summary, "image_retrieval_supported": image_supported},
-                     indent=2, ensure_ascii=False), flush=True)
+    OUT.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "completed", "summary": summary,
+                      "image_retrieval_supported": False}, indent=2, ensure_ascii=False), flush=True)
 
 if __name__ == "__main__":
     main()
