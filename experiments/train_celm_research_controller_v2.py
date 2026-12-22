@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Train an isolated CELM retrieval controller from verified approved control records."""
 from __future__ import annotations
-import hashlib, json, os, random, re, unicodedata
+import hashlib, json, os, random, re, unicodedata\nfrom urllib.parse import urlencode\nfrom urllib.request import Request, urlopen
 from collections import Counter
 from pathlib import Path
 import torch
@@ -27,6 +27,25 @@ def need(k):
     v=os.getenv(k,"").strip()
     if not v: raise RuntimeError("Missing "+k)
     return v
+
+def fetch_approved_decisions(base, key):
+    params={
+      "select":"id,dataset_id,text_content,review_status,quality_status,content_type",
+      "dataset_id":f"eq.{DATASET_ID}",
+      "review_status":"eq.approved",
+      "quality_status":"eq.passed",
+      "text_content":"like.*Assistant: Retrieval-control decision:*",
+      "order":"id.asc",
+      "limit":"1000",
+    }
+    url=base.rstrip("/")+"/rest/v1/training_examples?"+urlencode(params,safe="*:")
+    req=Request(url,headers={"apikey":key,"Authorization":f"Bearer {key}",
+      "Accept-Profile":"celm","Accept":"application/json"})
+    with urlopen(req,timeout=45) as response:
+      data=json.loads(response.read().decode("utf-8"))
+    if not isinstance(data,list):
+      raise RuntimeError("Supabase REST returned a non-list dataset response.")
+    return data
 
 def norm(s):
     return unicodedata.normalize("NFC",re.sub(r"[ \t\n\r\f\v]+"," ",s.strip()))
@@ -114,13 +133,7 @@ def main():
     ck=torch.load(BASE,map_location="cpu",weights_only=True); cfg=ck["config"]
     if cfg.get("tokenizer_version")!="celm-byte-bpe-0.2": raise RuntimeError("Base checkpoint/tokenizer version mismatch.")
     if tok.get_vocab_size()!=int(cfg["vocab_size"]): raise RuntimeError("Tokenizer vocabulary does not match base checkpoint.")
-    client=create_client(need("SUPABASE_URL"),need("SUPABASE_SERVICE_ROLE_KEY"))
-    query=(client.schema("celm").from_("training_examples")
-      .select("id,dataset_id,text_content,review_status,quality_status,content_type")
-      .eq("dataset_id",DATASET_ID).eq("review_status","approved").eq("quality_status","passed")
-      .like("text_content","%Assistant: Retrieval-control decision:%")
-      .order("id").range(0,999))
-    rows=query.execute().data or []
+    rows=fetch_approved_decisions(need("SUPABASE_URL"),need("SUPABASE_SERVICE_ROLE_KEY"))
     if len(rows)!=500: raise RuntimeError(f"Expected 500 approved decision records, found {len(rows)}.")
     if any(r.get("dataset_id")!=DATASET_ID or r.get("review_status")!="approved" or r.get("quality_status")!="passed" for r in rows):
         raise RuntimeError("Dataset approval/quality verification failed.")
