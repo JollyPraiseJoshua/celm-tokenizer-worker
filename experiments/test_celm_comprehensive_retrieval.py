@@ -130,7 +130,10 @@ class Controller:
                 break
             output.append(next_id)
         raw = self.tokenizer.decode(output[len(ids):]).strip()
-        return raw, parse_action(raw)
+        try:
+            return raw, parse_action(raw), None
+        except Exception as exc:
+            return raw, None, f"{type(exc).__name__}: {exc}"
 
 class Gateway:
     def __init__(self):
@@ -205,16 +208,21 @@ def run_case(model: Controller, gateway: Gateway, case: dict[str, Any]) -> dict[
     final = None
     for turn in range(5):
         try:
-            raw, decision = model.decide(case["question"], evidence)
-            event: dict[str, Any] = {"turn": turn+1, "raw_model_output": raw, "neural_network_decision": decision}
+            raw, decision, parse_error = model.decide(case["question"], evidence)
+            event: dict[str, Any] = {"turn": turn+1, "raw_model_output": raw}
+            if parse_error:
+                event["decision_error"] = parse_error
+                actions.append(event)
+                break
+            event["neural_network_decision"] = decision
         except Exception as exc:
             actions.append({"turn": turn+1, "decision_error": f"{type(exc).__name__}: {exc}"})
             break
         actions.append(event)
         action = decision["action"]
         if action == "answer":
-            final = {"status": "answer", "answer": decision.get("answer"),
-                     "citation_ids": decision.get("citation_ids", [])}
+            final = {"status": "answer_decision", "answer": decision.get("answer"),
+                     "reason": decision.get("reason"), "citation_ids": decision.get("citation_ids", [])}
             break
         if action == "insufficient":
             final = {"status": "insufficient", "reason": decision.get("reason")}
@@ -256,6 +264,10 @@ def main():
             "final_status": (result.get("final") or {}).get("status"),
             "citation_ids": (result.get("final") or {}).get("citation_ids", []),
         }
+    all_actions = [a for r in results for a in r["actions"] if a.get("neural_network_decision")]
+    internal_executed = any(a.get("neural_network_decision", {}).get("action") == "search_internal" and a.get("retrieval_executed") for a in all_actions)
+    web_executed = any(a.get("neural_network_decision", {}).get("action") == "search_web" and a.get("retrieval_executed") for a in all_actions)
+    page_executed = any(a.get("neural_network_decision", {}).get("action") == "read_webpage" and a.get("retrieval_executed") for a in all_actions)
     report = {
         "test_name": "CELM comprehensive retrieval capability test",
         "status": "completed",
@@ -266,9 +278,9 @@ def main():
         "summary": summary,
         "full_results": results,
         "capabilities": {
-            "internal_corpus_search": "live_tested",
-            "internet_text_search": "live_tested",
-            "webpage_reading": "live_tested",
+            "internal_corpus_search": "executed" if internal_executed else "not_exercised",
+            "internet_text_search": "executed" if web_executed else "not_exercised",
+            "webpage_reading": "executed" if page_executed else "not_exercised",
             "query_generation": "recorded_from_neural_network_actions",
             "multi_step_retrieval": "observed_if_controller_emits_multiple_steps",
             "evidence_sufficiency": "controller_decision_recorded_not_assumed",
@@ -280,7 +292,7 @@ def main():
         "database_writes_performed": False,
         "held_out_evaluation_records_used": 0,
         "limitations": [
-            "The controller checkpoint was trained on 176 synthetic labelled examples, not the Supabase retrieval-control dataset.",
+            "The v1 checkpoint was trained on 176 synthetic labelled examples; v2 training uses only explicitly parsed approved retrieval-control decision records.",
             "The test records actual controller outputs and real gateway execution; successful workflow completion is not a model pass.",
             "The gateway supports internal text search, web text search and webpage reading, but not image search or image download.",
             "This is a diagnostic test, not proof of factual correctness or production readiness."
