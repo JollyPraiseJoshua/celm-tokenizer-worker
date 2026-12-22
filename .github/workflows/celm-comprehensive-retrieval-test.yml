@@ -1,0 +1,69 @@
+name: CELM comprehensive retrieval capability test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/test_celm_comprehensive_retrieval.py"
+      - ".github/workflows/celm-comprehensive-retrieval-test.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-comprehensive-retrieval-test
+  cancel-in-progress: false
+
+jobs:
+  retrieval-capability-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pinned CPU inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install tokenizers==0.21.0
+
+      - name: Download exact tokenizer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+
+      - name: Download trained CELM neural-network checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-artifact
+          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          test -s neural-network-artifact/celm-neural-network.pt
+
+      - name: Execute neural-network-directed live retrieval tests
+        env:
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_CHECKPOINT: neural-network-artifact/celm-neural-network.pt
+          CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_USER_ACCESS_TOKEN: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python experiments/test_celm_comprehensive_retrieval.py
+
+      - name: Upload complete retrieval test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-comprehensive-retrieval-report
+          path: celm-comprehensive-retrieval-report.json
+          if-no-files-found: error
+          retention-days: 90
