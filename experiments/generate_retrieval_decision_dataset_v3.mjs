@@ -93,7 +93,7 @@ const categoryGoals={
   resolve_conflicting_sources:"two sources disagree and their scope or methods must be reconciled",
   abstain_when_unsupported:"the available evidence does not support the requested claim"
 };
-function buildQuestion(cat,role,setting,null,subtype){
+function buildQuestion(cat,role,setting,subtype){
   const prefix=role+" is "+setting+". ";
   const scenarios={
     answer_from_sufficient_context: "The user has supplied complete relevant material for this task: "+subtype+". No outside facts are needed. What should CELM do next?",
