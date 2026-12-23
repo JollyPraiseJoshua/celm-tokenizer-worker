@@ -185,7 +185,7 @@ def main():
             payload={"action":"recover_retrieval","strategy":["retry_once","refine_query","alternate_source","report_failure"][j%4]}
           # Capture actual service responses across records, rotating real observations by mode.
           probe=None
-          if target_action in OBSERVED:
+          if category in {"web_search_execution","image_retrieval","video_retrieval","webpage_reading"} and target_action in OBSERVED:
             arr=by_action[target_action]
             probe=arr[j] if j < len(arr) else None
             if probe: live_counts[target_action]+=1
