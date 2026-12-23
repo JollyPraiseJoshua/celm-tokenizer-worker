@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: celm-media-retrieval-gateway-evaluation
@@ -25,15 +26,12 @@ jobs:
 
       - name: Run live retrieval evaluation
         env:
-          CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          SUPABASE_SERVICE_ROLE_JWT: ${{ secrets.SUPABASE_SERVICE_ROLE_JWT }}
-        run: |
-          test -n "$SUPABASE_PUBLISHABLE_KEY" || (echo "Missing SUPABASE_PUBLISHABLE_KEY secret" && exit 1)
-          test -n "$SUPABASE_SERVICE_ROLE_JWT" || (echo "Missing SUPABASE_SERVICE_ROLE_JWT secret" && exit 1)
-          case "$SUPABASE_SERVICE_ROLE_JWT" in eyJ*.*.*) echo "JWT format check passed" ;; *) echo "SUPABASE_SERVICE_ROLE_JWT must be a signed JWT, not an sb_secret API key"; exit 1 ;; esac
-          test -n "$CELM_RETRIEVAL_URL" || (echo "Missing SUPABASE_URL secret" && exit 1)
-          python experiments/test_celm_media_retrieval_gateway.py
+          CELM_RETRIEVAL_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co/functions/v1/celm-retrieval-eval
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_3xED4Q3Qs6wpEsGes11gOw_lDI1gzjK
+          GITHUB_OIDC_AUDIENCE: celm-retrieval-evaluation
+          ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
+        run: python experiments/test_celm_media_retrieval_gateway.py
 
       - name: Upload gateway evaluation report
         if: always()
