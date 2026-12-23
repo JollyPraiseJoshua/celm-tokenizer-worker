@@ -132,6 +132,7 @@ def main():
         "training_performed": False,
         "database_writes_performed": False,
         "checkpoint_modified": False,
+        "authentication": "GitHub Actions OIDC to CELM evaluation gateway; no GitHub secret key required",
         "tests": [],
     }
 
