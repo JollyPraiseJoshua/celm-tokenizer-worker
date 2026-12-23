@@ -18,7 +18,7 @@ CATEGORIES={
 "image_retrieval":{"search_images"},
 "video_retrieval":{"search_videos"},
 "query_refinement":{"search_web"},
-"multi_step_retrieval":{"multi_step_retrieval"},
+"multi_step_retrieval":{"search_web","search_images","search_videos","read_webpage"},
 "evidence_extraction_synthesis":{"extract_and_synthesize"},
 "source_validation_citation":{"validate_source"},
 "retrieval_failure_recovery":{"recover_retrieval"},
