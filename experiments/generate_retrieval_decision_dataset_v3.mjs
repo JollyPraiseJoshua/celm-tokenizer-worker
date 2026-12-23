@@ -48,7 +48,7 @@ const subtypes = {
  resolve_conflicting_sources:["two sources report different years","official and secondary sources use different definitions","two agencies report different population bases","a page has been updated without changing its visible date","sources refer to different geographic boundaries","one report is preliminary and another final","sources use different measurement methods","one source quotes an older edition","two technical documents describe different versions","a secondary article conflicts with a primary record"],
  abstain_when_unsupported:["no reliable source is available for the requested claim","available evidence does not identify the subject","the requested precision exceeds the source quality","a key date or location is missing","sources conflict and cannot be reconciled","the user asks for a private fact not supplied","a claimed event cannot be verified","the requested causal conclusion is not supported","the only available material is hearsay","the source does not establish the requested identity"]
 };
-function evidenceForCategory(cat,domain,subtype,localIndex){
+function evidenceForCategory(cat,subtype,localIndex){
   const v=localIndex%12;
   const topic=subtype;
   if(cat==="answer_from_sufficient_context") return [{id:"U1",kind:"user_supplied",simulated:false,content:"The user supplied material about "+topic+". It contains the exact passage, values, or code needed for the requested operation; variant "+(v+1)+" identifies a different supplied-material form."}];
@@ -124,7 +124,7 @@ function scenario(i,cat,localIndex){
   const question=buildQuestion(cat,role,setting,subtype);
   const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
   const query=clean(subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(localIndex%2?"date and context":"specific evidence"));
-  const evidence=evidenceForCategory(cat,domain,subtype,localIndex);
+  const evidence=evidenceForCategory(cat,subtype,localIndex);
   const selected=actions[cat];
   let rationale;
   if(cat==="answer_from_sufficient_context") rationale="The user supplied the relevant material and the requested operation can be completed from that material; external retrieval would add no necessary evidence.";
@@ -141,7 +141,7 @@ function scenario(i,cat,localIndex){
   let payload=selected.payload?selected.payload(query):null;
   if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources") evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
   const target={action:selected.action,...(payload?{payload}:{}),...(cat==="answer_from_sufficient_context"?{answer_mode:"answer_from_user_context"}:{}),...(cat==="abstain_when_unsupported"?{reason:"insufficient_or_unverifiable_evidence"}:{})};
-  const state={question,category:cat,scenario_family:subtype,scenario_context:{role,setting,goal,question_template:formIndex},evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result about "+domain+"; "+["one sub-question remains unanswered","a primary source must be inspected","the requested comparison is incomplete","the returned snippet lacks methods","the visual evidence is still missing","a second independent source is needed","the date needs confirmation","the geographic scope needs narrowing","the first result is not authoritative","one contradiction remains unresolved","the query needs a narrower subject","the requested detail is not in the first result"][localIndex%12]+"."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
+  const state={question,category:cat,scenario_family:subtype,scenario_context:{role,setting,goal,question_template:formIndex},evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result about "+subtype+"; "+["one sub-question remains unanswered","a primary source must be inspected","the requested comparison is incomplete","the returned snippet lacks methods","the visual evidence is still missing","a second independent source is needed","the date needs confirmation","the geographic scope needs narrowing","the first result is not authoritative","one contradiction remains unresolved","the query needs a narrower subject","the requested detail is not in the first result"][localIndex%12]+"."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
   return {id:"CELM-RDM3-"+String(i+1).padStart(5,"0"),dataset:"CELM Retrieval Decision-Making Dataset v1.0",version:"3.0",category:cat,scenario_family:subtype,state,target,rationale,synthetic:true,observations_are_simulated:true,source_policy:"No simulated search observation is represented as a real retrieval result."};
 }
 function main(){
