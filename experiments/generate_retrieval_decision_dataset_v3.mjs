@@ -121,7 +121,7 @@ function scenario(i,cat,localIndex){
   const role=roles[cursor % roles.length]; cursor=Math.floor(cursor/roles.length);
   const setting=settings[cursor % settings.length]; cursor=Math.floor(cursor/settings.length);
   const goal=categoryGoals[cat];
-  const question=buildQuestion(cat,role,setting,domain,subtype);
+  const question=buildQuestion(cat,role,setting,subtype);
   const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
   const query=clean(subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(localIndex%2?"date and context":"specific evidence"));
   const evidence=evidenceForCategory(cat,domain,subtype,localIndex);
