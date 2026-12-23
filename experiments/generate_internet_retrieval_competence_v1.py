@@ -173,8 +173,8 @@ def main():
           payload={"action":target_action,"query":topic}
           if target_action=="read_webpage":
             payload={"action":"read_webpage","url":"<URL_FROM_PREVIOUS_SEARCH_RESULT>"}
-          elif target_action=="multi_step_retrieval":
-            payload={"steps":["search","inspect_results","open_source","extract_evidence"]}
+          elif category=="multi_step_retrieval":
+            payload={"steps":["search","inspect_results","open_source","extract_evidence"],"first_action":target_action}
           if category=="search_result_interpretation":
             payload={"action":"interpret_search_results","criteria":["relevance","authority","freshness","directness"]}
           if category=="evidence_extraction_synthesis":
