@@ -1,12 +1,11 @@
-name: CELM retrieval decision dataset v4 generation and verification
+name: CELM retrieval decision dataset v4 improved generation and verification
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - "experiments/generate_retrieval_decision_dataset_v4.mjs"
-      - "experiments/validate_retrieval_decision_dataset_v4.py"
-      - "experiments/audit_retrieval_decision_dataset_v4_semantics.py"
+      - "experiments/improve_retrieval_decision_dataset_v4.py"
+      - "experiments/validate_retrieval_decision_dataset_v4_1.py"
       - ".github/workflows/celm-retrieval-decision-dataset-v4.yml"
 permissions:
   contents: read
@@ -14,7 +13,7 @@ concurrency:
   group: celm-retrieval-decision-dataset-v4
   cancel-in-progress: false
 jobs:
-  generate-and-verify:
+  improve-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -25,22 +24,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Generate 50,200 records outside Supabase
+      - name: Generate base v4 dataset outside Supabase
         run: node experiments/generate_retrieval_decision_dataset_v4.mjs
-      - name: Strict structural and label validation
-        run: python experiments/validate_retrieval_decision_dataset_v4.py
-      - name: Independent semantic diversity audit
-        run: python experiments/audit_retrieval_decision_dataset_v4_semantics.py celm-retrieval-decision-making-v4.jsonl
-      - name: Upload dataset and reports
+      - name: Improve records with concrete evidence and aligned decisions
+        run: python experiments/improve_retrieval_decision_dataset_v4.py
+      - name: Validate improved dataset
+        run: python experiments/validate_retrieval_decision_dataset_v4_1.py
+      - name: Upload improved dataset and reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: celm-retrieval-decision-making-v4
+          name: celm-retrieval-decision-making-v4-improved
           path: |
             celm-retrieval-decision-making-v4.jsonl
             celm-retrieval-decision-making-v4.jsonl.gz
             celm-retrieval-decision-making-v4-manifest.json
             celm-retrieval-decision-making-v4-validation.json
-            celm-retrieval-decision-making-v4-semantic-audit.json
           if-no-files-found: warn
           retention-days: 90
