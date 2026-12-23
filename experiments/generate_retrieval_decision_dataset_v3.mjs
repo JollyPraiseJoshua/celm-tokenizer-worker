@@ -93,7 +93,7 @@ const categoryGoals={
   resolve_conflicting_sources:"two sources disagree and their scope or methods must be reconciled",
   abstain_when_unsupported:"the available evidence does not support the requested claim"
 };
-function buildQuestion(cat,role,setting,domain,subtype){
+function buildQuestion(cat,role,setting,null,subtype){
   const prefix=role+" is "+setting+". ";
   const scenarios={
     answer_from_sufficient_context: "The user has supplied complete relevant material for this task: "+subtype+". No outside facts are needed. What should CELM do next?",
@@ -118,7 +118,6 @@ function scenario(i,cat,localIndex){
   const subtypeList=subtypes[cat];
   const subtype=subtypeList[cursor % subtypeList.length]; cursor=Math.floor(cursor/subtypeList.length);
   const formIndex=cursor % questionForms.length; const form=questionForms[formIndex]; cursor=Math.floor(cursor/questionForms.length);
-  const domain=domainOptions[cursor % domainOptions.length]; cursor=Math.floor(cursor/domainOptions.length);
   const role=roles[cursor % roles.length]; cursor=Math.floor(cursor/roles.length);
   const setting=settings[cursor % settings.length]; cursor=Math.floor(cursor/settings.length);
   const goal=categoryGoals[cat];
