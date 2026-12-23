@@ -107,7 +107,7 @@ function main(){
   for(const cat of categories){
     counts[cat]=0;
     for(let j=0;j<PER_CATEGORY;j++){
-      const global=rows.length, row=scenario(global,cat);
+      const global=rows.length; seed=(0xC3E1A5 ^ Math.imul(global+1,0x9E3779B1))>>>0; const row=scenario(global,cat);
       const key=sha(JSON.stringify(row.state));
       if(seen.has(key)) throw new Error("Duplicate decision state: "+row.id);
       seen.add(key); rows.push(row); counts[cat]++;
