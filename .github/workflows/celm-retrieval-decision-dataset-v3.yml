@@ -7,6 +7,7 @@ on:
     paths:
       - "experiments/generate_retrieval_decision_dataset_v3.mjs"
       - "experiments/validate_retrieval_decision_dataset_v3.py"
+      - "experiments/audit_retrieval_decision_dataset_v3_semantics.py"
       - ".github/workflows/celm-retrieval-decision-dataset-v3.yml"
 
 permissions:
@@ -32,6 +33,8 @@ jobs:
         run: node experiments/generate_retrieval_decision_dataset_v3.mjs
       - name: Verify full dataset
         run: python experiments/validate_retrieval_decision_dataset_v3.py
+      - name: Independent semantic diversity audit
+        run: python experiments/audit_retrieval_decision_dataset_v3_semantics.py celm-retrieval-decision-making-v3.jsonl --output celm-retrieval-decision-making-v3-semantic-audit.json
       - name: Upload dataset and verification reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -42,5 +45,6 @@ jobs:
             celm-retrieval-decision-making-v3.jsonl.gz
             celm-retrieval-decision-making-v3-manifest.json
             celm-retrieval-decision-making-v3-validation.json
+            celm-retrieval-decision-making-v3-semantic-audit.json
           if-no-files-found: warn
           retention-days: 90
