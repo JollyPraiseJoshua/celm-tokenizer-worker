@@ -68,10 +68,10 @@ const actions = {
  current_or_external_web:{action:"search_web",payload:q=>({query:q})},
  image_retrieval:{action:"search_images",payload:q=>({query:q})},
  video_retrieval:{action:"search_videos",payload:q=>({query:q})},
- read_candidate_webpage:{action:"read_webpage",payload:()=>({url:"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status"})},
+ read_candidate_webpage:{action:"read_webpage",payload:()=>({url:"https://example.org/simulated-candidate-page"})},
  refine_weak_search_query:{action:"search_web",payload:q=>({query:q})},
  iterative_retrieval:{action:"search_web",payload:q=>({query:q})},
- resolve_conflicting_sources:{action:"read_webpage",payload:()=>({url:"https://www.who.int/data"})},
+ resolve_conflicting_sources:{action:"read_webpage",payload:()=>({url:"https://example.org/simulated-conflicting-source"})},
  abstain_when_unsupported:{action:null,payload:null}
 };
 const domainOptions=domains.flat();
@@ -81,6 +81,34 @@ const rationaleQualifiers=[
   "Take one targeted action, then reassess whether the remaining evidence is sufficient.",
   "Keep the response calibrated: distinguish known facts, missing information, and uncertainty."
 ];
+const categoryGoals={
+  answer_from_sufficient_context:"complete user-provided evidence is already sufficient",
+  internal_corpus_first:"the fact is stable and internal evidence should be checked first",
+  current_or_external_web:"the answer depends on current information from an external source",
+  image_retrieval:"the requested evidence must be retrieved as an image",
+  video_retrieval:"the requested evidence requires a video or demonstrated sequence",
+  read_candidate_webpage:"a search snippet is insufficient and the candidate page must be inspected",
+  refine_weak_search_query:"the initial search query produced weak or irrelevant results",
+  iterative_retrieval:"the previous retrieval left a specific evidence gap",
+  resolve_conflicting_sources:"two sources disagree and their scope or methods must be reconciled",
+  abstain_when_unsupported:"the available evidence does not support the requested claim"
+};
+function buildQuestion(cat,role,setting,domain,subtype){
+  const prefix=role+" is "+setting+" and is investigating "+domain+". ";
+  const scenarios={
+    answer_from_sufficient_context: "The user has supplied complete relevant material for this task: "+subtype+". No outside facts are needed. What should CELM do next?",
+    internal_corpus_first: "The request concerns "+subtype+". It is stable knowledge, and the internal corpus may contain relevant material. What should CELM consult first?",
+    current_or_external_web: "The request concerns "+subtype+". The answer may have changed since the internal corpus was prepared. What should CELM do before answering?",
+    image_retrieval: "The user needs visual evidence: "+subtype+". Text alone will not satisfy the request. Which retrieval action is appropriate?",
+    video_retrieval: "The user needs to observe a process: "+subtype+". A still image cannot show the required sequence. Which retrieval action is appropriate?",
+    read_candidate_webpage: "A search result has identified a candidate page, but "+subtype+". What should CELM do before relying on the result?",
+    refine_weak_search_query: "The first search for this topic is weak because "+subtype+". What should CELM do next?",
+    iterative_retrieval: "A previous retrieval partially addressed the request, but "+subtype+". What should CELM retrieve next?",
+    resolve_conflicting_sources: "Two retrieved sources disagree about this topic: "+subtype+". What should CELM inspect before deciding which account is supported?",
+    abstain_when_unsupported: "The user requests a claim about this topic, but "+subtype+". What should CELM do rather than inventing an answer?"
+  };
+  return clean(prefix+scenarios[cat]);
+}
 function clean(s){return s.replace(/\s+/g," ").trim();}
 function sha(s){return crypto.createHash("sha256").update(s).digest("hex");}
 function scenario(i,cat,localIndex){
@@ -89,12 +117,12 @@ function scenario(i,cat,localIndex){
   let cursor=localIndex;
   const subtypeList=subtypes[cat];
   const subtype=subtypeList[cursor % subtypeList.length]; cursor=Math.floor(cursor/subtypeList.length);
-  const form=questionForms[cursor % questionForms.length]; cursor=Math.floor(cursor/questionForms.length);
+  const formIndex=cursor % questionForms.length; const form=questionForms[formIndex]; cursor=Math.floor(cursor/questionForms.length);
   const domain=domainOptions[cursor % domainOptions.length]; cursor=Math.floor(cursor/domainOptions.length);
   const role=roles[cursor % roles.length]; cursor=Math.floor(cursor/roles.length);
   const setting=settings[cursor % settings.length]; cursor=Math.floor(cursor/settings.length);
-  const goal=goals[cursor % goals.length];
-  const question=clean(form(role,setting,goal,domain)+" Scenario: "+subtype+".");
+  const goal=categoryGoals[cat];
+  const question=buildQuestion(cat,role,setting,domain,subtype);
   const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
   const query=clean(domain+" "+subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(localIndex%2?"date and context":"specific evidence"));
   const evidence=evidenceForCategory(cat,domain,subtype,localIndex);
@@ -114,7 +142,7 @@ function scenario(i,cat,localIndex){
   let payload=selected.payload?selected.payload(query):null;
   if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources") evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
   const target={action:selected.action,...(payload?{payload}:{}),...(cat==="answer_from_sufficient_context"?{answer_mode:"answer_from_user_context"}:{}),...(cat==="abstain_when_unsupported"?{reason:"insufficient_or_unverifiable_evidence"}:{})};
-  const state={question,category:cat,scenario_family:subtype,scenario_context:{domain,role,setting,goal,question_template:questionForms.indexOf(form)},evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result about "+domain+"; "+["one sub-question remains unanswered","a primary source must be inspected","the requested comparison is incomplete","the returned snippet lacks methods","the visual evidence is still missing","a second independent source is needed","the date needs confirmation","the geographic scope needs narrowing","the first result is not authoritative","one contradiction remains unresolved","the query needs a narrower subject","the requested detail is not in the first result"][localIndex%12]+"."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
+  const state={question,category:cat,scenario_family:subtype,scenario_context:{domain,role,setting,goal,question_template:formIndex},evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result about "+domain+"; "+["one sub-question remains unanswered","a primary source must be inspected","the requested comparison is incomplete","the returned snippet lacks methods","the visual evidence is still missing","a second independent source is needed","the date needs confirmation","the geographic scope needs narrowing","the first result is not authoritative","one contradiction remains unresolved","the query needs a narrower subject","the requested detail is not in the first result"][localIndex%12]+"."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
   return {id:"CELM-RDM3-"+String(i+1).padStart(5,"0"),dataset:"CELM Retrieval Decision-Making Dataset v1.0",version:"3.0",category:cat,scenario_family:subtype,state,target,rationale,synthetic:true,observations_are_simulated:true,source_policy:"No simulated search observation is represented as a real retrieval result."};
 }
 function main(){
