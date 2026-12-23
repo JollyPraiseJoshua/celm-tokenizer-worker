@@ -72,17 +72,29 @@ const actions = {
  resolve_conflicting_sources:{action:"read_webpage",payload:()=>({url:"https://www.who.int/data"})},
  abstain_when_unsupported:{action:null,payload:null}
 };
-let seed=0xC3E1A5;
-function rand(n){seed=(seed*1664525+1013904223)>>>0;return Math.floor(seed/4294967296*n);}
-function pick(a){return a[rand(a.length)];}
-function clean(s){return s.replace(/\s+/g," ").trim();}
+const domainOptions=domains.flat();
+const rationaleQualifiers=[
+  "The next action must be justified by the evidence currently visible to CELM.",
+  "Do not treat an uninspected candidate or a search snippet as confirmed evidence.",
+  "Take one targeted action, then reassess whether the remaining evidence is sufficient.",
+  "Keep the response calibrated: distinguish known facts, missing information, and uncertainty."
+];
+function clean(s){return s.replace(/\\s+/g," ").trim();}
 function sha(s){return crypto.createHash("sha256").update(s).digest("hex");}
-function scenario(i,cat){
-  const domainGroup=pick(domains), domain=pick(domainGroup), role=pick(roles), setting=pick(settings), goal=pick(goals);
-  const subtype=pick(subtypes[cat]), form=pick(questionForms);
+function scenario(i,cat,localIndex){
+  // Mixed-radix enumeration guarantees distinct combinations within each category.
+  // The available combination space is far larger than the 5,020 required rows.
+  let cursor=localIndex;
+  const subtypeList=subtypes[cat];
+  const subtype=subtypeList[cursor % subtypeList.length]; cursor=Math.floor(cursor/subtypeList.length);
+  const role=roles[cursor % roles.length]; cursor=Math.floor(cursor/roles.length);
+  const setting=settings[cursor % settings.length]; cursor=Math.floor(cursor/settings.length);
+  const goal=goals[cursor % goals.length]; cursor=Math.floor(cursor/goals.length);
+  const domain=domainOptions[cursor % domainOptions.length]; cursor=Math.floor(cursor/domainOptions.length);
+  const form=questionForms[cursor % questionForms.length];
   const question=clean(form(role,setting,goal,domain)+" Scenario: "+subtype+".");
   const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
-  const query=clean(domain+" "+subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(rand(2)?"date and context":"specific evidence"));
+  const query=clean(domain+" "+subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(localIndex%2?"date and context":"specific evidence"));
   const evidence=evidenceByCategory[cat]();
   const selected=actions[cat];
   let rationale;
@@ -96,6 +108,7 @@ function scenario(i,cat){
   else if(cat==="iterative_retrieval") rationale="The prior observation leaves a specific evidence gap; continue with one targeted retrieval rather than answering prematurely or launching every modality.";
   else if(cat==="resolve_conflicting_sources") rationale="The sources may use different dates, definitions, populations, or methods; inspect the underlying pages and reconcile those differences before answering.";
   else rationale="The available evidence does not establish the requested claim to the required level; do not invent an answer, and state the limitation or ask for the missing information.";
+  rationale += " " + rationaleQualifiers[localIndex % rationaleQualifiers.length];
   let payload=selected.payload?selected.payload(query):null;
   if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources") evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
   const target={action:selected.action,...(payload?{payload}:{}),...(cat==="answer_from_sufficient_context"?{answer_mode:"answer_from_user_context"}:{}),...(cat==="abstain_when_unsupported"?{reason:"insufficient_or_unverifiable_evidence"}:{})};
@@ -107,7 +120,7 @@ function main(){
   for(const cat of categories){
     counts[cat]=0;
     for(let j=0;j<PER_CATEGORY;j++){
-      const global=rows.length; seed=(0xC3E1A5 ^ Math.imul(global+1,0x9E3779B1))>>>0; const row=scenario(global,cat);
+      const global=rows.length; const row=scenario(global,cat,j);
       const key=sha(JSON.stringify(row.state));
       if(seen.has(key)) throw new Error("Duplicate decision state: "+row.id);
       seen.add(key); rows.push(row); counts[cat]++;
