@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "experiments/generate_retrieval_decision_dataset_v4.mjs"
       - "experiments/improve_retrieval_decision_dataset_v4.py"
       - "experiments/validate_retrieval_decision_dataset_v4_1.py"
       - ".github/workflows/celm-retrieval-decision-dataset-v4.yml"
