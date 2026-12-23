@@ -32,13 +32,13 @@ for n,line in enumerate(lines,1):
     action_counts[action or "no_retrieval"]+=1
     if action not in ACTIONS: errors.append(f"line {n}: unsupported action {action}")
     expected={
-      "answer_from_sufficient_context":None,"internal_corpus_first":"search_internal",
-      "current_or_external_web":"search_web","image_retrieval":"search_images",
-      "video_retrieval":"search_videos","read_candidate_webpage":"read_webpage",
-      "refine_weak_search_query":"search_web","iterative_retrieval":"search_web",
-      "resolve_conflicting_sources":"read_webpage","abstain_when_unsupported":None
-    }.get(cat,"INVALID")
-    if action!=expected: errors.append(f"line {n}: category/action mismatch")
+      "answer_from_sufficient_context":{None},"internal_corpus_first":{"search_internal"},
+      "current_or_external_web":{"search_web"},"image_retrieval":{"search_images"},
+      "video_retrieval":{"search_videos"},"read_candidate_webpage":{"read_webpage"},
+      "refine_weak_search_query":{"search_web"},"iterative_retrieval":{"search_web","search_images","search_videos"},
+      "resolve_conflicting_sources":{"read_webpage"},"abstain_when_unsupported":{None}
+    }.get(cat,{"INVALID"})
+    if action not in expected: errors.append(f"line {n}: category/action mismatch")
     if action and not isinstance(target.get("payload"),dict): errors.append(f"line {n}: retrieval payload missing")
     if action=="search_internal" and not target["payload"].get("query"): errors.append(f"line {n}: empty internal query")
     if action in {"search_web","search_images","search_videos"} and not target["payload"].get("query"): errors.append(f"line {n}: empty search query")
