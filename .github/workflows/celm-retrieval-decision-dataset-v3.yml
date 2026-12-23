@@ -1,0 +1,49 @@
+name: CELM retrieval decision dataset v3 generation and verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/generate_retrieval_decision_dataset_v3.mjs"
+      - "experiments/validate_retrieval_decision_dataset_v3.py"
+      - ".github/workflows/celm-retrieval-decision-dataset-v3.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-retrieval-decision-dataset-v3
+  cancel-in-progress: false
+
+jobs:
+  generate-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Generate complete 50,200-record dataset
+        run: node experiments/generate_retrieval_decision_dataset_v3.mjs
+      - name: Verify full dataset
+        run: python experiments/validate_retrieval_decision_dataset_v3.py
+      - name: Compress dataset
+        if: success()
+        run: gzip -9 -k celm-retrieval-decision-making-v3.jsonl
+      - name: Upload dataset and verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-retrieval-decision-making-v3
+          path: |
+            celm-retrieval-decision-making-v3.jsonl
+            celm-retrieval-decision-making-v3.jsonl.gz
+            celm-retrieval-decision-making-v3-manifest.json
+            celm-retrieval-decision-making-v3-validation.json
+          if-no-files-found: warn
+          retention-days: 90
