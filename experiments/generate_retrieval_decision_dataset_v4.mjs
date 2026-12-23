@@ -15,7 +15,30 @@ const domains=[
 ["media and culture","film release information","book edition comparison","music event schedule","sports competition result","public figure biography","photograph provenance","documentary source attribution","museum exhibition dates","published interview context","broadcast programme availability","artwork identification","media ownership disclosure"],
 ["everyday knowledge","appliance troubleshooting","food storage guidance","vehicle maintenance interval","home energy usage","travel entry requirement","consumer product dimensions","local facility opening hours","public holiday date","household measurement conversion","repair procedure","weather-dependent activity","service provider contact"]
 ];
-const intents=["explain the principle","verify a specific claim before repeating it","compare two named alternatives","find the primary source","identify what remains uncertain","provide a step-by-step demonstration","check whether information is still current","extract a value from supplied material","reconcile two published accounts","locate a visual reference","confirm a technical detail","prepare a concise answer for a beginner"];
+const categoryIntent={
+answer_from_sufficient_context:"answer using only the complete material already supplied",
+internal_corpus_first:"find a stable explanation in the approved internal knowledge corpus",
+current_or_external_web:"verify the latest information using a current external source",
+image_retrieval:"retrieve relevant image evidence rather than a text-only explanation",
+video_retrieval:"find a video that demonstrates the requested process or sequence",
+read_candidate_webpage:"inspect the full candidate webpage because its search snippet is incomplete",
+refine_weak_search_query:"improve a weak search query using the missing scope or distinguishing terms",
+iterative_retrieval:"retrieve the specific evidence still missing after the previous partial result",
+resolve_conflicting_sources:"inspect and reconcile two sources that appear to disagree",
+abstain_when_unsupported:"avoid asserting a claim that the available evidence does not establish"
+};
+const categoryContext={
+answer_from_sufficient_context:"the complete relevant information is present in the user's supplied material",
+internal_corpus_first:"the requested knowledge is stable and may already be represented in the internal corpus",
+current_or_external_web:"the requested information may have changed and no current verified source is supplied",
+image_retrieval:"the user explicitly requires visual evidence and a relevant image",
+video_retrieval:"the user explicitly needs to observe motion or a demonstrated sequence",
+read_candidate_webpage:"a candidate search result exists but its snippet omits the evidence needed",
+refine_weak_search_query:"the first search returned weak results because its terms or scope were inadequate",
+iterative_retrieval:"the previous retrieval was partial and a specific evidence gap remains",
+resolve_conflicting_sources:"two retrieved sources disagree and their dates, scope, or methods are not yet reconciled",
+abstain_when_unsupported:"the available evidence is insufficient or unverifiable for the requested claim"
+};
 const audiences=["a student preparing an assignment","a developer reviewing an implementation","a teacher preparing a lesson","a journalist checking a draft","a researcher writing a methods note","a public-service worker answering an enquiry","a small-business owner comparing options","a technician diagnosing a fault","a policy analyst reviewing a report","a parent seeking a clear explanation","a librarian helping a reader","a community volunteer preparing guidance"];
 const contexts=["the question includes a clear date and location","the user has supplied a relevant excerpt","the internal corpus may contain a stable explanation","the requested fact can change over time","the first search result is only a short snippet","two retrieved sources appear to disagree","the user explicitly asks for an image","the user needs to see a process in motion","the first retrieval answered only one part","the available material does not establish the claim"];
 const scopes=["for Uganda","for East Africa","for the United Kingdom","for the United States","for the European Union","for a named city","for a specified age group","for the latest published edition","for the 2024 calendar year","for the current software release","for a beginner audience","without assuming facts not supplied"];
@@ -43,7 +66,7 @@ const qualifiers=["official source","primary document","publication date","versi
 const clean=s=>s.replace(/\s+/g," ").trim(), hash=s=>crypto.createHash("sha256").update(s).digest("hex");
 function row(n,cat,j){
  const c=cfg[cat], ds=domains[Math.floor(j/13)%domains.length], topic=ds[j%ds.length];
- const sc=c.sc[Math.floor(j/37)%c.sc.length], intent=intents[Math.floor(j/7)%intents.length], aud=audiences[Math.floor(j/11)%audiences.length], ctx=contexts[Math.floor(j/17)%contexts.length], scope=scopes[Math.floor(j/19)%scopes.length], frame=frames[Math.floor(j/23)%frames.length];
+ const sc=c.sc[Math.floor(j/37)%c.sc.length], intent=categoryIntent[cat], aud=audiences[Math.floor(j/11)%audiences.length], ctx=categoryContext[cat], scope=scopes[Math.floor(j/19)%scopes.length], frame=frames[Math.floor(j/23)%frames.length];
  const question=clean(frame(aud,topic,intent,ctx,scope)+" Case details: "+sc);
  let action=c.action, why=c.why;
  if(cat==="iterative_retrieval"){const pick=iterActions[Math.floor(j/5)%iterActions.length];action=pick[0];why+=" "+pick[1];}
