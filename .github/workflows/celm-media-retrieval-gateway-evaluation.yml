@@ -1,15 +1,17 @@
-name: CELM media and web retrieval gateway evaluation
+name: CELM media and neural retrieval decision evaluation
 
 on:
   push:
     branches: [main]
     paths:
       - "experiments/test_celm_media_retrieval_gateway.py"
+      - "experiments/test_celm_neural_retrieval_decisions.py"
       - ".github/workflows/celm-media-retrieval-gateway-evaluation.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -17,25 +19,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  live-gateway-evaluation:
+  neural-decision-evaluation:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out CELM
         uses: actions/checkout@v4
 
-      - name: Run live retrieval evaluation
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pinned inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install tokenizers==0.21.0 supabase==2.15.0
+
+      - name: Download the current CELM model checkpoint and matching tokenizer
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p model-artifact
+          gh run download 50862411392 --repo "$GITHUB_REPOSITORY" --name celm-three-epoch-comparison --dir model-artifact
+          test -s model-artifact/celm-tiny-lm.pt
+          test -s model-artifact/celm-tokenizer.json
+
+      - name: Evaluate CELM neural retrieval decisions against live gateway
+        env:
+          CELM_CHECKPOINT: model-artifact/celm-tiny-lm.pt
+          CELM_TOKENIZER: model-artifact/celm-tokenizer.json
           CELM_RETRIEVAL_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co/functions/v1/celm-retrieval-eval
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_3xED4Q3Qs6wpEsGes11gOw_lDI1gzjK
           GITHUB_OIDC_AUDIENCE: celm-retrieval-evaluation
-        run: python experiments/test_celm_media_retrieval_gateway.py
+        run: python experiments/test_celm_neural_retrieval_decisions.py
 
-      - name: Upload gateway evaluation report
+      - name: Upload full neural decision evaluation report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: celm-media-retrieval-gateway-report
-          path: celm-media-retrieval-gateway-report.json
+          name: celm-neural-retrieval-decision-report
+          path: celm-neural-retrieval-decision-report.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
