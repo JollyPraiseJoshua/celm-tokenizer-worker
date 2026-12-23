@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+/**
+ * CELM Retrieval Decision-Making Dataset v3 generator.
+ * Generates a deterministic JSONL artifact only. It NEVER writes to Supabase.
+ * Every retrieval observation in this synthetic dataset is explicitly labelled simulated.
+ */
+import fs from "node:fs";
+import crypto from "node:crypto";
+import zlib from "node:zlib";
+
+const TARGET = 50200;
+const PER_CATEGORY = 5020;
+const OUT = "celm-retrieval-decision-making-v3";
+const categories = [
+  "answer_from_sufficient_context","internal_corpus_first","current_or_external_web",
+  "image_retrieval","video_retrieval","read_candidate_webpage",
+  "refine_weak_search_query","iterative_retrieval","resolve_conflicting_sources","abstain_when_unsupported"
+];
+const domains = [
+  ["software","a Python package's compatibility","a versioned API change","a browser security setting","a database migration","a network protocol"],
+  ["science","a plant's response to drought","a laboratory measurement","a material's thermal behaviour","an astronomical observation","an ecological relationship"],
+  ["education","a curriculum concept","a classroom experiment","a historical interpretation","a mathematical method","a language-learning question"],
+  ["public information","a government service","a published census estimate","a public transport change","a local infrastructure project","an election procedure"],
+  ["health information","a clinical guideline","a medicine safety notice","a public-health recommendation","a diagnostic test explanation","a treatment comparison"],
+  ["history","an archaeological claim","a dated treaty provision","a historical person's biography","a disputed chronology","a museum collection record"],
+  ["business","a company's published policy","a product specification","a market trend","a financial filing","a service availability notice"],
+  ["environment","a rainfall trend","a conservation programme","an air-quality measurement","a renewable-energy system","a water-quality report"]
+];
+const roles = ["a university student","a software developer","a classroom teacher","a field researcher","a journalist","a public-service analyst","a small-business owner","a community organiser","a technical writer","a laboratory assistant","a policy researcher","a curious reader"];
+const settings = ["preparing a lesson","checking a technical implementation","writing a research note","answering a public enquiry","reviewing a report","planning a field study","comparing published guidance","debugging an unexpected result","preparing a presentation","checking a claim before publication","supporting a design decision","explaining a result to beginners"];
+const goals = ["needs a dependable explanation","must verify a specific claim","wants to compare two alternatives","needs the original source","must identify what is still unknown","needs a visual example","needs a demonstration video","must distinguish old guidance from current guidance","needs to reconcile two reports","wants a concise, evidence-based answer"];
+const questionForms = [
+  (r,s,g,d)=>"While "+s+", "+r+" "+g+" about "+d+". What should CELM do next?",
+  (r,s,g,d)=>"A request about "+d+" arrives while "+s+". The requester "+g+". Choose the next step.",
+  (r,s,g,d)=>"Given the task concerning "+d+", a person "+g+" while "+s+". Which retrieval decision is justified?",
+  (r,s,g,d)=>"CELM receives a question about "+d+". The user "+g+"; the context is "+s+". Select one next action.",
+  (r,s,g,d)=>"How should CELM handle a request concerning "+d+" when the user "+g+" during "+s+"?"
+];
+const subtypes = {
+ answer_from_sufficient_context:["definition already in supplied passage","calculation fully specified by user","summary of a provided paragraph","comparison whose criteria and facts are all supplied","code explanation from pasted source","translation of user-provided text","extracting dates from a supplied notice","answering from a complete table","explaining a supplied diagram description","reformatting user-provided information","identifying a stated cause in supplied text","answering a question about the current conversation"],
+ internal_corpus_first:["stable concept likely represented in approved corpus","previously established project detail","known terminology with internal explanatory passage","general principle with relevant internal evidence","historical background already indexed","internal policy excerpt available","prior answer needs retrieval-backed confirmation","multiple internal passages can be compared","internal source has a useful definition","internal corpus may contain a domain-specific explanation","known tutorial topic with internal material","stable fact where freshness is not the issue"],
+ current_or_external_web:["today's official announcement","latest version information","current public statistic","recent policy revision","active service status","newly published scientific result","current exchange or market figure","present-day office holder","recent court or regulatory decision","official deadline that may have changed","live event information","latest safety notice"],
+ image_retrieval:["identify a machine component from a photo","find a labelled anatomy illustration","compare visible plant symptoms","locate a map image for a named region","inspect a chart published with a report","find a product appearance reference","retrieve a historical photograph","locate a scientific microscopy image","find a diagram of a circuit","compare two architectural styles","find a labelled geological specimen","retrieve an image of a public landmark"],
+ video_retrieval:["watch a repair demonstration","see a laboratory procedure performed","observe a physical exercise technique","find a lecture explaining a process","inspect a machine operating sequence","watch a public event recording","see a field method demonstrated","compare pronunciation examples","find a documentary excerpt","observe a software workflow","watch an official safety demonstration","see a scientific phenomenon in motion"],
+ read_candidate_webpage:["search result snippet omits the methodology","candidate is the official documentation page","snippet gives a date but not the actual change","page may contain the primary-source table","candidate source needs authorship verification","result points to a regulation but not its operative text","snippet lacks the caveats needed for interpretation","the source's publication date must be checked","a cited study needs its abstract and methods","the search result may be truncated"],
+ refine_weak_search_query:["first query returns unrelated product pages","search results mix two meanings of a term","query is too broad for a country-specific answer","results are dominated by outdated pages","initial terms omit the required date range","the requested image type is not appearing","video results are mostly unrelated commentary","the query misses the official agency name","search terms conflate two technical versions","results do not distinguish the target population"],
+ iterative_retrieval:["first internal result answers only part of the question","web snippet identifies a likely source but omits detail","initial image search returns low relevance","first video result is a commentary rather than demonstration","the retrieved page reveals a missing comparison variable","the first source has no publication date","a second independent source is needed","the first retrieval narrows the question","one requested sub-question remains unanswered","a source points to a primary document"],
+ resolve_conflicting_sources:["two sources report different years","official and secondary sources use different definitions","two agencies report different population bases","a page has been updated without changing its visible date","sources refer to different geographic boundaries","one report is preliminary and another final","sources use different measurement methods","one source quotes an older edition","two technical documents describe different versions","a secondary article conflicts with a primary record"],
+ abstain_when_unsupported:["no reliable source is available for the requested claim","available evidence does not identify the subject","the requested precision exceeds the source quality","a key date or location is missing","sources conflict and cannot be reconciled","the user asks for a private fact not supplied","a claimed event cannot be verified","the requested causal conclusion is not supported","the only available material is hearsay","the source does not establish the requested identity"]
+};
+const evidenceByCategory = {
+ answer_from_sufficient_context:()=>[{id:"U1",kind:"user_supplied",simulated:false,content:"The user supplied the complete relevant passage, values, or code needed to answer this specific question."}],
+ internal_corpus_first:()=>[{id:"I1",kind:"internal_candidate",simulated:true,title:"Relevant approved-corpus passage",content:"A directly relevant internal passage is available, but CELM should retrieve and inspect it before answering."}],
+ current_or_external_web:()=>[],
+ image_retrieval:()=>[],
+ video_retrieval:()=>[],
+ read_candidate_webpage:()=>[{id:"W1",kind:"web_search_result",simulated:true,title:"Candidate primary-source page",snippet:"The search result identifies a potentially authoritative page but omits details required to answer."}],
+ refine_weak_search_query:()=>[{id:"W1",kind:"web_search_result",simulated:true,title:"Low-relevance search results",snippet:"The initial results are mostly unrelated, stale, or too broad to support the requested answer."}],
+ iterative_retrieval:()=>[{id:"R1",kind:"retrieval_observation",simulated:true,content:"The previous retrieval answered one part of the request but left a clearly identified evidence gap."}],
+ resolve_conflicting_sources:()=>[{id:"W1",kind:"web_source",simulated:true,title:"Source A",content:"A first source reports a figure or interpretation using one date, definition, or method."},{id:"W2",kind:"web_source",simulated:true,title:"Source B",content:"A second source reports a different figure or interpretation using a different date, definition, or method."}],
+ abstain_when_unsupported:()=>[{id:"E1",kind:"available_evidence",simulated:true,content:"The available material is incomplete, unverifiable, irrelevant, or insufficient for the requested precision."}]
+};
+const actions = {
+ answer_from_sufficient_context:{action:null,payload:null},
+ internal_corpus_first:{action:"search_internal",payload:q=>({query:q})},
+ current_or_external_web:{action:"search_web",payload:q=>({query:q})},
+ image_retrieval:{action:"search_images",payload:q=>({query:q})},
+ video_retrieval:{action:"search_videos",payload:q=>({query:q})},
+ read_candidate_webpage:{action:"read_webpage",payload:()=>({url:"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status"})},
+ refine_weak_search_query:{action:"search_web",payload:q=>({query:q})},
+ iterative_retrieval:{action:"search_web",payload:q=>({query:q})},
+ resolve_conflicting_sources:{action:"read_webpage",payload:()=>({url:"https://www.who.int/data"})},
+ abstain_when_unsupported:{action:null,payload:null}
+};
+let seed=0xC3E1A5;
+function rand(n){seed=(seed*1664525+1013904223)>>>0;return seed%n;}
+function pick(a){return a[rand(a.length)];}
+function clean(s){return s.replace(/\s+/g," ").trim();}
+function sha(s){return crypto.createHash("sha256").update(s).digest("hex");}
+function scenario(i,cat){
+  const domainGroup=pick(domains), domain=pick(domainGroup), role=pick(roles), setting=pick(settings), goal=pick(goals);
+  const subtype=pick(subtypes[cat]), form=pick(questionForms);
+  const question=clean(form(role,setting,goal,domain)+" Scenario: "+subtype+".");
+  const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
+  const query=clean(domain+" "+subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(rand(2)?"date and context":"specific evidence"));
+  const evidence=evidenceByCategory[cat]();
+  const selected=actions[cat];
+  let rationale;
+  if(cat==="answer_from_sufficient_context") rationale="The user supplied the relevant material and the requested operation can be completed from that material; external retrieval would add no necessary evidence.";
+  else if(cat==="internal_corpus_first") rationale="The question concerns stable knowledge or established context and a relevant approved-corpus candidate may answer it; inspect internal evidence before deciding whether external retrieval is needed.";
+  else if(cat==="current_or_external_web") rationale="The answer depends on information that may have changed or on an external primary source; an internet search is needed before answering.";
+  else if(cat==="image_retrieval") rationale="The requested evidence is visual rather than merely textual; use image retrieval and assess relevance of returned images.";
+  else if(cat==="video_retrieval") rationale="The user needs motion, sequence, or a demonstrated procedure; video retrieval is the appropriate evidence modality.";
+  else if(cat==="read_candidate_webpage") rationale="The search observation is only a snippet and omits material details; read the candidate page before drawing a conclusion.";
+  else if(cat==="refine_weak_search_query") rationale="The previous search was poorly targeted; revise the query to include the missing subject, scope, date, or source constraint before another attempt.";
+  else if(cat==="iterative_retrieval") rationale="The prior observation leaves a specific evidence gap; continue with one targeted retrieval rather than answering prematurely or launching every modality.";
+  else if(cat==="resolve_conflicting_sources") rationale="The sources may use different dates, definitions, populations, or methods; inspect the underlying pages and reconcile those differences before answering.";
+  else rationale="The available evidence does not establish the requested claim to the required level; do not invent an answer, and state the limitation or ask for the missing information.";
+  let payload=selected.payload?selected.payload(query):null;
+  if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources") evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
+  const target={action:selected.action,...(payload?{payload}:{}),...(cat==="answer_from_sufficient_context"?{answer_mode:"answer_from_user_context"}:{}),...(cat==="abstain_when_unsupported"?{reason:"insufficient_or_unverifiable_evidence"}:{})};
+  const state={question,category:cat,scenario_family:subtype,evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result; one named sub-question remains unanswered."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
+  return {id:"CELM-RDM3-"+String(i+1).padStart(5,"0"),dataset:"CELM Retrieval Decision-Making Dataset v1.0",version:"3.0",category:cat,scenario_family:subtype,state,target,rationale,synthetic:true,observations_are_simulated:true,source_policy:"No simulated search observation is represented as a real retrieval result."};
+}
+function main(){
+  const rows=[],seen=new Set(),counts={},actionsCount={};
+  for(const cat of categories){
+    counts[cat]=0;
+    for(let j=0;j<PER_CATEGORY;j++){
+      const global=rows.length, row=scenario(global,cat);
+      const key=sha(JSON.stringify(row.state));
+      if(seen.has(key)) throw new Error("Duplicate decision state: "+row.id);
+      seen.add(key); rows.push(row); counts[cat]++;
+      const a=row.target.action??"no_retrieval";actionsCount[a]=(actionsCount[a]||0)+1;
+    }
+  }
+  if(rows.length!==TARGET) throw new Error("Expected "+TARGET+" rows, got "+rows.length);
+  const out=rows.map(x=>JSON.stringify(x)).join("\n")+"\n";
+  fs.writeFileSync(OUT+".jsonl",out);
+  fs.writeFileSync(OUT+".jsonl.gz",zlib.gzipSync(out,{level:9}));
+  const manifest={dataset:"CELM Retrieval Decision-Making Dataset v1.0",version:"3.0",target_records:TARGET,record_count:rows.length,category_counts:counts,action_counts:actionsCount,unique_decision_states:seen.size,duplicate_decision_states:rows.length-seen.size,held_out_evaluation_records_included:0,held_out_records_excluded:101,all_observations_explicitly_simulated:true,live_retrieval_claims:0,sha256_jsonl:sha(out),bytes:Buffer.byteLength(out),generator:"experiments/generate_retrieval_decision_dataset_v3.mjs",status:"generated_pending_independent_quality_review"};
+  fs.writeFileSync(OUT+"-manifest.json",JSON.stringify(manifest,null,2)+"\n");
+  console.log(JSON.stringify(manifest,null,2));
+}
+main();
