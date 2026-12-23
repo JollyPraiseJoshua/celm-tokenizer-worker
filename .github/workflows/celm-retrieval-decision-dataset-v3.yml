@@ -32,9 +32,6 @@ jobs:
         run: node experiments/generate_retrieval_decision_dataset_v3.mjs
       - name: Verify full dataset
         run: python experiments/validate_retrieval_decision_dataset_v3.py
-      - name: Compress dataset
-        if: success()
-        run: gzip -9 -k celm-retrieval-decision-making-v3.jsonl
       - name: Upload dataset and verification reports
         if: always()
         uses: actions/upload-artifact@v4
