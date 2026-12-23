@@ -26,9 +26,12 @@ jobs:
       - name: Run live retrieval evaluation
         env:
           CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_SERVICE_ROLE_JWT: ${{ secrets.SUPABASE_SERVICE_ROLE_JWT }}
         run: |
-          test -n "$SUPABASE_SERVICE_ROLE_KEY" || (echo "Missing SUPABASE_SERVICE_ROLE_KEY secret" && exit 1)
+          test -n "$SUPABASE_PUBLISHABLE_KEY" || (echo "Missing SUPABASE_PUBLISHABLE_KEY secret" && exit 1)
+          test -n "$SUPABASE_SERVICE_ROLE_JWT" || (echo "Missing SUPABASE_SERVICE_ROLE_JWT secret" && exit 1)
+          case "$SUPABASE_SERVICE_ROLE_JWT" in eyJ*.*.*) echo "JWT format check passed" ;; *) echo "SUPABASE_SERVICE_ROLE_JWT must be a signed JWT, not an sb_secret API key"; exit 1 ;; esac
           test -n "$CELM_RETRIEVAL_URL" || (echo "Missing SUPABASE_URL secret" && exit 1)
           python experiments/test_celm_media_retrieval_gateway.py
 
