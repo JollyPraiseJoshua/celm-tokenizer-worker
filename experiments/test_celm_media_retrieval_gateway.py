@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 ENDPOINT = os.environ["CELM_RETRIEVAL_URL"]
-KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+API_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
+SERVICE_ROLE_JWT = os.environ["SUPABASE_SERVICE_ROLE_JWT"]
 HEADERS = {
     "Content-Type": "application/json",
-    "apikey": KEY,
-    "Authorization": f"Bearer {KEY}",
+    "apikey": API_KEY,
+    "Authorization": f"Bearer {SERVICE_ROLE_JWT}",
 }
 TIMEOUT = 35
 
