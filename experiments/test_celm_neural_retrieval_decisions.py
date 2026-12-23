@@ -104,6 +104,11 @@ def get_oidc_token() -> str:
         raise RuntimeError("GitHub Actions did not issue an OIDC token.")
     return value
 
+class ModelOutputError(ValueError):
+    def __init__(self, message: str, raw: str):
+        super().__init__(message)
+        self.raw = raw
+
 class CELM:
     def __init__(self):
         if not CHECKPOINT.is_file() or not TOKENIZER_FILE.is_file():
@@ -149,10 +154,13 @@ class CELM:
         raw = self.tokenizer.decode(output[len(ids):]).strip()
         match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
         if not match:
-            raise ValueError("CELM did not emit a JSON action object.")
-        decision = json.loads(match.group(0))
+            raise ModelOutputError("CELM did not emit a JSON action object.", raw)
+        try:
+            decision = json.loads(match.group(0))
+        except Exception as exc:
+            raise ModelOutputError(f"CELM emitted invalid JSON: {type(exc).__name__}", raw) from exc
         if not isinstance(decision, dict) or decision.get("action") not in SUPPORTED_ACTIONS | {"search_internal"}:
-            raise ValueError("CELM emitted an unsupported or malformed action.")
+            raise ModelOutputError("CELM emitted an unsupported or malformed action.", raw)
         return {"raw": raw, "decision": decision}
 
 class Gateway:
@@ -235,7 +243,10 @@ def run_case(model: CELM, gateway: Gateway, case: dict) -> dict:
             decision = generated["decision"]
             event = {"turn":turn, "raw_model_output":generated["raw"], "neural_network_decision":decision}
         except Exception as exc:
-            events.append({"turn":turn, "decision_error":f"{type(exc).__name__}: {exc}"})
+            event = {"turn":turn, "decision_error":f"{type(exc).__name__}: {exc}"}
+            if isinstance(exc, ModelOutputError):
+                event["raw_model_output"] = exc.raw
+            events.append(event)
             break
         action = decision["action"]
         events.append(event)
@@ -281,7 +292,7 @@ def main():
         "tokenizer_version":"celm-byte-bpe-0.3", "tokenizer_vocab_size":model.tokenizer.get_vocab_size(),
         "case_count":len(CASES), "full_results":results,
         "summary":{
-            "valid_model_actions":len(emitted),
+            "valid_model_actions":sum(1 for a in emitted if a in SUPPORTED_ACTIONS | {"search_internal"}),
             "invalid_or_missing_model_actions":sum(1 for e in all_events if "decision_error" in e),
             "retrieval_actions_executed":len(executed),
             "retrieval_results_returned":sum(e.get("result_count",0) for e in executed),
