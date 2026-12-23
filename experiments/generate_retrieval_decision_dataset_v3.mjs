@@ -73,7 +73,7 @@ const actions = {
  abstain_when_unsupported:{action:null,payload:null}
 };
 let seed=0xC3E1A5;
-function rand(n){seed=(seed*1664525+1013904223)>>>0;return seed%n;}
+function rand(n){seed=(seed*1664525+1013904223)>>>0;return Math.floor(seed/4294967296*n);}
 function pick(a){return a[rand(a.length)];}
 function clean(s){return s.replace(/\s+/g," ").trim();}
 function sha(s){return crypto.createHash("sha256").update(s).digest("hex");}
