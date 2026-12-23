@@ -190,7 +190,7 @@ def main():
             probe=arr[j] if j < len(arr) else None
             if probe: live_counts[target_action]+=1
           source_mode="live_probe_linked" if probe else "synthetic_training_scenario"
-          scenario=f"{family}|{scope}|{audience}|{context}|template-{j%len(templates)}"
+          scenario=f"{family}|{scope}|{audience}|{context}|template-{j%len(templates)}|case-series-{j//40:03d}"
           evidence={
             "context":context,
             "retrieval_history":[],
