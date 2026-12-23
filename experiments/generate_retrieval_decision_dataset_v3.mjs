@@ -125,7 +125,14 @@ function scenario(i,cat,localIndex){
   const needFresh=["current_or_external_web","image_retrieval","video_retrieval","read_candidate_webpage"].includes(cat);
   const query=clean(subtype+" "+(needFresh?"official current source":"reliable reference")+" "+(localIndex%2?"date and context":"specific evidence"));
   const evidence=evidenceForCategory(cat,subtype,localIndex);
-  const selected=cat==="iterative_retrieval" ? (subtype.includes("image") ? {action:"search_images",payload:q=>({query:q})} : subtype.includes("video") ? {action:"search_videos",payload:q=>({query:q})} : actions[cat]) : actions[cat];
+  const iterativeAction=()=>{
+    if(subtype.includes("image")) return {action:"search_images",payload:q=>({query:q})};
+    if(subtype.includes("video")) return {action:"search_videos",payload:q=>({query:q})};
+    if(subtype.includes("internal result")) return {action:"search_internal",payload:q=>({query:q})};
+    if(subtype.includes("snippet identifies") || subtype.includes("source points to")) return {action:"read_webpage",payload:()=>({url:"https://example.org/simulated-next-page"})};
+    return {action:"search_web",payload:q=>({query:q})};
+  };
+  const selected=cat==="iterative_retrieval"?iterativeAction():actions[cat];
   let rationale;
   if(cat==="answer_from_sufficient_context") rationale="The user supplied the relevant material and the requested operation can be completed from that material; external retrieval would add no necessary evidence.";
   else if(cat==="internal_corpus_first") rationale="The question concerns stable knowledge or established context and a relevant approved-corpus candidate may answer it; inspect internal evidence before deciding whether external retrieval is needed.";
@@ -139,7 +146,7 @@ function scenario(i,cat,localIndex){
   else rationale="The available evidence does not establish the requested claim to the required level; do not invent an answer, and state the limitation or ask for the missing information.";
   rationale += " " + rationaleQualifiers[localIndex % rationaleQualifiers.length];
   let payload=selected.payload?selected.payload(query):null;
-  if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources") evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
+  if(cat==="read_candidate_webpage"||cat==="resolve_conflicting_sources"||(cat==="iterative_retrieval"&&selected.action==="read_webpage")) evidence.push({id:"CANDIDATE",kind:"candidate_url",simulated:true,url:payload.url,note:"URL is a candidate for a retrieval-action exercise; no page contents are asserted to have been fetched."});
   const target={action:selected.action,...(payload?{payload}:{}),...(cat==="answer_from_sufficient_context"?{answer_mode:"answer_from_user_context"}:{}),...(cat==="abstain_when_unsupported"?{reason:"insufficient_or_unverifiable_evidence"}:{})};
   const state={question,category:cat,scenario_family:subtype,scenario_context:{role,setting,goal,question_template:formIndex},evidence,history:cat==="iterative_retrieval"?[{step:1,observation:"Partial result about "+subtype+"; "+["one sub-question remains unanswered","a primary source must be inspected","the requested comparison is incomplete","the returned snippet lacks methods","the visual evidence is still missing","a second independent source is needed","the date needs confirmation","the geographic scope needs narrowing","the first result is not authoritative","one contradiction remains unresolved","the query needs a narrower subject","the requested detail is not in the first result"][localIndex%12]+"."}]:[],constraints:{do_not_assume_unobserved_facts:true,one_next_action_only:true,held_out_evaluation_records_excluded:true}};
   return {id:"CELM-RDM3-"+String(i+1).padStart(5,"0"),dataset:"CELM Retrieval Decision-Making Dataset v1.0",version:"3.0",category:cat,scenario_family:subtype,state,target,rationale,synthetic:true,observations_are_simulated:true,source_policy:"No simulated search observation is represented as a real retrieval result."};
