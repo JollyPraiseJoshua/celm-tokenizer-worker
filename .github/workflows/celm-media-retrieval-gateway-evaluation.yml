@@ -1,0 +1,42 @@
+name: CELM media and web retrieval gateway evaluation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/test_celm_media_retrieval_gateway.py"
+      - ".github/workflows/celm-media-retrieval-gateway-evaluation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celm-media-retrieval-gateway-evaluation
+  cancel-in-progress: false
+
+jobs:
+  live-gateway-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Run live retrieval evaluation
+        env:
+          CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || (echo "Missing SUPABASE_SERVICE_ROLE_KEY secret" && exit 1)
+          test -n "$CELM_RETRIEVAL_URL" || (echo "Missing SUPABASE_URL secret" && exit 1)
+          python experiments/test_celm_media_retrieval_gateway.py
+
+      - name: Upload gateway evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-media-retrieval-gateway-report
+          path: celm-media-retrieval-gateway-report.json
+          if-no-files-found: warn
+          retention-days: 30
