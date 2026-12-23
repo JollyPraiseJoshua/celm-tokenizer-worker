@@ -35,7 +35,7 @@ for n,line in enumerate(lines,1):
       "answer_from_sufficient_context":{None},"internal_corpus_first":{"search_internal"},
       "current_or_external_web":{"search_web"},"image_retrieval":{"search_images"},
       "video_retrieval":{"search_videos"},"read_candidate_webpage":{"read_webpage"},
-      "refine_weak_search_query":{"search_web"},"iterative_retrieval":{"search_web","search_images","search_videos"},
+      "refine_weak_search_query":{"search_web"},"iterative_retrieval":{"search_internal","search_web","search_images","search_videos","read_webpage"},
       "resolve_conflicting_sources":{"read_webpage"},"abstain_when_unsupported":{None}
     }.get(cat,{"INVALID"})
     if action not in expected: errors.append(f"line {n}: category/action mismatch")
