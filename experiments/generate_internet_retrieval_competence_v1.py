@@ -165,7 +165,7 @@ def main():
           context=CONTEXTS[(j*7 + len(category))%len(CONTEXTS)]
           family=FAMILIES[(j*11 + len(category))%len(FAMILIES)]
           template=templates[j%len(templates)]
-          question=template.format(topic=topic,scope=scope,url_hint=URL_HINTS[j%len(URL_HINTS)])
+          question=template.format(topic=topic,scope=scope,url_hint=URL_HINTS[j%len(URL_HINTS)]) + f" Retrieval case IC-{len(category)}-{j+1:05d}."
           if category=="multi_step_retrieval":
             target_action=["search_web","read_webpage","search_images","search_videos"][j%4]
           elif category=="webpage_reading": target_action="read_webpage"
