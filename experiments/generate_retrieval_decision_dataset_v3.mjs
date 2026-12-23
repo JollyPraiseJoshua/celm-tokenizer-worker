@@ -79,7 +79,7 @@ const rationaleQualifiers=[
   "Take one targeted action, then reassess whether the remaining evidence is sufficient.",
   "Keep the response calibrated: distinguish known facts, missing information, and uncertainty."
 ];
-function clean(s){return s.replace(/\\s+/g," ").trim();}
+function clean(s){return s.replace(/\s+/g," ").trim();}
 function sha(s){return crypto.createHash("sha256").update(s).digest("hex");}
 function scenario(i,cat,localIndex){
   // Mixed-radix enumeration guarantees distinct combinations within each category.
