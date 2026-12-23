@@ -9,13 +9,34 @@ from urllib.parse import urlparse
 
 ENDPOINT = os.environ["CELM_RETRIEVAL_URL"]
 API_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
-SERVICE_ROLE_JWT = os.environ["SUPABASE_SERVICE_ROLE_JWT"]
+OIDC_AUDIENCE = os.environ.get("GITHUB_OIDC_AUDIENCE", "celm-retrieval-evaluation")
+TIMEOUT = 35
+
+
+def get_github_oidc_token():
+    request_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    request_token = os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+    separator = "&" if "?" in request_url else "?"
+    url = request_url + separator + "audience=" + OIDC_AUDIENCE
+    request = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {request_token}"},
+        method="GET",
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    token = payload.get("value")
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("GitHub did not issue an OIDC identity token.")
+    return token
+
+
+OIDC_TOKEN = get_github_oidc_token()
 HEADERS = {
     "Content-Type": "application/json",
     "apikey": API_KEY,
-    "Authorization": f"Bearer {SERVICE_ROLE_JWT}",
+    "Authorization": f"Bearer {OIDC_TOKEN}",
 }
-TIMEOUT = 35
 
 
 def call_gateway(payload):
