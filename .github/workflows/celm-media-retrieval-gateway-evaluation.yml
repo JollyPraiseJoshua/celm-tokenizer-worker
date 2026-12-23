@@ -29,8 +29,6 @@ jobs:
           CELM_RETRIEVAL_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co/functions/v1/celm-retrieval-eval
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_3xED4Q3Qs6wpEsGes11gOw_lDI1gzjK
           GITHUB_OIDC_AUDIENCE: celm-retrieval-evaluation
-          ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
         run: python experiments/test_celm_media_retrieval_gateway.py
 
       - name: Upload gateway evaluation report
