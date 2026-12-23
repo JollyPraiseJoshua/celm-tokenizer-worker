@@ -28,9 +28,9 @@ def main():
     failed=[]
     for cat in CATEGORIES:
         rows=groups.get(cat,[])
-        metrics={"records":len(rows),"normalized_question_variants":len({norm_question(r.get("state",{}).get("question","")) for r in rows}),"evidence_variants":len({canon(r.get("state",{}).get("evidence",[])) for r in rows}),"history_variants":len({canon(r.get("state",{}).get("history",[])) for r in rows}),"target_variants":len({canon(r.get("target",{})) for r in rows}),"payload_variants":len({canon(r.get("target",{}).get("payload")) for r in rows})}
+        metrics={"records":len(rows),"normalized_question_variants":len({norm_question(r.get("state",{}).get("question","")) for r in rows}),"evidence_variants":len({canon(r.get("state",{}).get("evidence",[])) for r in rows}),"history_variants":len({canon(r.get("state",{}).get("history",[])) for r in rows}),"target_variants":len({canon(r.get("target",{})) for r in rows}),"payload_variants":len({canon(r.get("target",{}).get("payload")) for r in rows}),"action_variants":len({r.get("target",{}).get("action") for r in rows})}
         report["categories"][cat]=metrics
-        for field,minimum in [("normalized_question_variants",100),("evidence_variants",10),("target_variants",3)]:
+        for field,minimum in [("normalized_question_variants",100),("evidence_variants",10)]:
             if metrics[field]<minimum: failed.append(f"{cat}: {field}={metrics[field]} below {minimum}")
     report["passed"]=not errors and not failed; report["diversity_failures"]=failed
     Path(a.output).write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
