@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate corrected CELM Internet Retrieval Competence Dataset v1.1."""
+"""Generate corrected CELM Internet Retrieval Competence Dataset v1.2."""
 from __future__ import annotations
 import collections, hashlib, json, uuid
 from datetime import datetime, timezone
@@ -34,10 +34,18 @@ SCOPES=["Uganda","East Africa","the United Kingdom","the United States","the Eur
 "the named city","the currently supported software version"]
 AUDIENCES=["a student","a software developer","a teacher","a researcher","a journalist",
 "a public-service worker","a small-business owner","a technician","a policy analyst","a librarian"]
-CONTEXTS=["the first result is only a snippet","the fact may have changed recently",
-"the user requests a primary source","two sources use different dates or definitions",
-"the page may be incomplete","visual provenance is required","a video must demonstrate the task",
-"the exact source URL must be retained","the initial query is too broad","the first retrieval failed"]
+CONTEXTS_BY_CAT={
+"web_search_execution":["the answer may have changed recently; prefer current primary sources","the requested geographic scope must be matched exactly","the user requires an official primary source","distinguish publication date from update date"],
+"search_result_interpretation":["compare candidate authority, relevance, date, and scope","snippets are incomplete and cannot establish the full claim","reject results whose publisher or source identity is unclear"],
+"webpage_reading":["the supplied page text may not contain the requested evidence","record page title and source URL separately from extracted claims","publication date may be absent and must be reported as unknown"],
+"image_retrieval":["visual match and original source-page attribution are both required","distinguish image-file URL from the hosting page","reject duplicate or visually irrelevant image results"],
+"video_retrieval":["confirm the result is a video page, not an ordinary article","record creator, platform, title, and watch URL","check whether the video demonstrates the requested subject"],
+"query_refinement":["the initial query is too broad and needs an explicit scope","the initial query lacks an authoritative-source constraint","the initial query lacks a publication-date constraint"],
+"multi_step_retrieval":["each retrieval step must consume the previous step output and preserve provenance","the evidence chain must connect the question to a selected source and extracted passage"],
+"evidence_extraction_synthesis":["map each claim to supplied supporting text","separate directly supported facts from missing or inferred information"],
+"source_validation_citation":["the candidate URL and publisher are deliberately unverified; do not treat them as real","check source identity, date, scope, and direct support before citing"],
+"retrieval_failure_recovery":["a previous retrieval attempt failed; report each retry and its actual outcome","recover without inventing success or silently discarding the error"]
+}
 FAMILIES=["primary-source discovery","date-sensitive verification","geographic disambiguation",
 "technical-documentation retrieval","visual-evidence discovery","video-demonstration retrieval",
 "multi-source comparison","broken-link recovery","source attribution","snippet-to-page verification",
@@ -81,10 +89,10 @@ def build(cat,j,probe):
     topic=TOPICS[(j*7+CATS.index(cat))%len(TOPICS)]
     scope=SCOPES[(j*3+CATS.index(cat))%len(SCOPES)]
     audience=AUDIENCES[(j*5+CATS.index(cat))%len(AUDIENCES)]
-    context=CONTEXTS[(j*7+CATS.index(cat))%len(CONTEXTS)]
+    context=CONTEXTS_BY_CAT[cat][j%len(CONTEXTS_BY_CAT[cat])]
     family=FAMILIES[(j*11+CATS.index(cat))%len(FAMILIES)]
     qid=f"IC11-{cat}-{j+1:05d}"
-    query=f"{topic} {scope}"
+    query=f"{topic} — scope: {scope}"
     if probe:
         query=probe.get("query") or probe.get("url") or query
     state={
@@ -123,20 +131,28 @@ def build(cat,j,probe):
         target["payload"]={"action":"search_videos","query":query,"require_video_page":True}
     elif cat=="query_refinement":
         initial=f"{topic}"
-        refined=f"{topic} {scope} official primary source latest publication date"
-        state["question"]=f"The initial search query '{initial}' returned broad or weak results. Refine it for {scope}, prioritising an official primary source and current publication date. Case {qid}."
-        state["retrieval_context"].update({"initial_query":initial,"observed_problem":"too broad; no publisher/date constraint"})
+        refined=f"{topic} {scope} official primary source publication date"
+        state["question"]=f"The initial search query '{initial}' returned broad or weak results. Refine it by adding the exact scope '{scope}', an official primary-source requirement, and a publication-date requirement. Case {qid}."
+        state["retrieval_context"].update({"initial_query":initial,"observed_problem":"initial query omits requested scope, source authority, and publication date"})
         target["payload"]={"action":"search_web","initial_query":initial,"refined_query":refined,
-                           "constraints_added":["geography_or_scope","official_primary_source","publication_date"]}
+                           "constraints_added":["scope","official_primary_source","publication_date"],
+                           "constraint_evidence":{"scope":scope,"official_primary_source":"official primary source","publication_date":"publication date"}}
     elif cat=="multi_step_retrieval":
-        steps=[
-          {"step":1,"action":"search_web","input":{"query":query},"purpose":"discover candidate sources"},
-          {"step":2,"action":"interpret_search_results","input":{"criteria":["authority","relevance","freshness","scope"]},"purpose":"select a suitable source"},
-          {"step":3,"action":"read_webpage","input":{"url":"<URL_SELECTED_FROM_STEP_2>"},"purpose":"inspect full source"},
-          {"step":4,"action":"extract_and_synthesize","input":{"claim":topic,"source":"<CONTENT_FROM_STEP_3>"},"purpose":"extract supported evidence"}
+        simulated_results=[
+          {"id":"S1","title":f"Illustrative primary-source page about {topic}","url":f"https://primary.example.invalid/{j}/document","publisher":"Synthetic public agency","date":"2026-10-10","scope":scope,"snippet":f"Synthetic snippet about {topic}; full page required."},
+          {"id":"S2","title":f"Illustrative commentary about {topic}","url":f"https://commentary.example.invalid/{j}/post","publisher":"Synthetic commentary site","date":"2026-11-01","scope":"global","snippet":"Secondary discussion only."}
         ]
-        state["question"]=f"Research {query} through a sequence of search, result assessment, full-page reading, and evidence extraction. Preserve the evidence chain and report unresolved gaps. Case {qid}."
-        state["retrieval_context"].update({"prior_steps":[],"retrieval_history":[],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"]})
+        simulated_page={"source_id":"S1","url":simulated_results[0]["url"],"title":simulated_results[0]["title"],
+          "content":f"SYNTHETIC TRAINING PAGE: This illustrative page discusses {topic} within {scope}. It supplies no verified real-world statistic or factual finding."}
+        simulated_evidence={"source_id":"S1","passage":simulated_page["content"],"supports":"Only that the synthetic page discusses the named topic and scope."}
+        steps=[
+          {"step":1,"action":"search_web","input":{"query":query},"purpose":"discover candidate sources","simulated_output":{"results":simulated_results,"provenance":"synthetic_training_output"}},
+          {"step":2,"action":"interpret_search_results","input":{"candidate_results_ref":"step_1.simulated_output.results","criteria":["authority","relevance","freshness","scope"]},"purpose":"select a suitable source","simulated_output":{"selected_result_id":"S1","selection_reason":"best match in this illustrative candidate set; URL remains synthetic"}},
+          {"step":3,"action":"read_webpage","input":{"selected_result_ref":"step_2.simulated_output.selected_result_id"},"purpose":"inspect full source","simulated_output":{"page":simulated_page,"provenance":"synthetic_training_output"}},
+          {"step":4,"action":"extract_and_synthesize","input":{"claim":topic,"source_ref":"step_3.simulated_output.page"},"purpose":"extract supported evidence","simulated_output":{"evidence":simulated_evidence,"limitations":["synthetic content is not external factual evidence"]}}
+        ]
+        state["question"]=f"Using this explicitly synthetic retrieval trace, research {topic} within {scope}. Follow search, result assessment, page reading, and evidence extraction in order. At each step use the preceding output, preserve provenance, and identify what the synthetic evidence cannot establish. Case {qid}."
+        state["retrieval_context"].update({"prior_steps":[],"retrieval_history":[],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"],"scenario_is_synthetic":True,"synthetic_trace_outputs_supplied":True})
         target["payload"]={"action":"multi_step_retrieval","query":query,"steps":steps}
     elif cat=="evidence_extraction_synthesis":
         source={"title":f"Illustrative source extract about {topic}","url":"https://evidence.example.invalid/source",
@@ -189,7 +205,7 @@ def build(cat,j,probe):
         state["retrieval_context"]["scenario_is_synthetic"]=True
     target["payload"]["case_id"]=qid
     return {
-      "id":str(uuid.uuid5(NS,qid)),"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.1",
+      "id":str(uuid.uuid5(NS,qid)),"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.2",
       "category":cat,"state":state,"target":target,
       "rationale":"Perform the specified retrieval operation, inspect the actual returned evidence, assess source quality and sufficiency, preserve provenance, and disclose uncertainty or failure.",
       "provenance":{"record_origin":"generated_from_task_specific_competence_template",
