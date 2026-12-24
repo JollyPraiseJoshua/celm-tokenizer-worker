@@ -1,4 +1,4 @@
-name: CELM Internet Retrieval Competence Dataset v1.0
+name: CELM Internet Retrieval Competence Dataset v1.1
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   prepare-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Check out CELM
         uses: actions/checkout@v4
@@ -38,17 +38,17 @@ jobs:
           GITHUB_OIDC_AUDIENCE: celm-retrieval-evaluation
         run: python experiments/capture_celm_internet_retrieval_live_probes.py
 
-      - name: Generate exactly 50,200 competence records outside Supabase
+      - name: Generate exactly 50,200 v1.1 competence records
         run: python experiments/generate_internet_retrieval_competence_v1.py
 
-      - name: Independently validate all records and provenance
+      - name: Independently validate task semantics, counts, and provenance
         run: python experiments/validate_internet_retrieval_competence_v1.py
 
-      - name: Upload prepared dataset, live probes, and validation report
+      - name: Upload v1.1 dataset and audit report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: celm-internet-retrieval-competence-v1-prepared
+          name: celm-internet-retrieval-competence-v1-1-prepared
           path: |
             celm-internet-retrieval-live-probes.json
             celm-internet-retrieval-competence-v1.jsonl
