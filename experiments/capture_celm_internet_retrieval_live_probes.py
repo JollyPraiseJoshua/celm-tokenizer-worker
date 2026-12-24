@@ -119,6 +119,22 @@ def main():
       "training_performed":False,
     }
     OUT.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    # Do not let failed HTTP responses masquerade as successful live competence evidence.
+    failures=[]
+    for probe in probes:
+        response=probe.get("response",{})
+        data=response.get("data",{})
+        action=probe.get("action")
+        successful=(response.get("transport_ok") is True and isinstance(data,dict)
+                    and data.get("success") is True)
+        if action=="read_webpage":
+            successful = successful and isinstance(data.get("content"),str) and len(data["content"].strip())>=200
+        if not successful:
+            failures.append({"probe_id":probe.get("probe_id"),"action":action,
+                             "http_status":response.get("http_status"),
+                             "error":data.get("error") if isinstance(data,dict) else response.get("error")})
+    if failures:
+        raise RuntimeError("Live retrieval acceptance gate failed; failed probes: "+json.dumps(failures))
     if len([p for p in probes if p["action"]=="search_web"])<3: raise RuntimeError("Text-search live probes were not all captured.")
     if not any(p["action"]=="search_images" for p in probes): raise RuntimeError("No image-search live probe captured.")
     if not any(p["action"]=="search_videos" for p in probes): raise RuntimeError("No video-search live probe captured.")
