@@ -217,6 +217,11 @@ def main():
               },
               "full_probe_file":"celm-internet-retrieval-live-probes.json"
             }
+          # Keep the target label aligned with the executable payload action.
+          # These two categories historically used descriptive labels that did not
+          # match their payload actions, causing 10,040 false validation failures.
+          if category in {"source_validation_citation","retrieval_failure_recovery"}:
+            target_action=payload["action"]
           target={
             "action":target_action,
             "payload":payload,
