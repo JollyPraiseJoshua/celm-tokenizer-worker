@@ -136,7 +136,7 @@ def build(cat,j,probe):
           {"step":4,"action":"extract_and_synthesize","input":{"claim":topic,"source":"<CONTENT_FROM_STEP_3>"},"purpose":"extract supported evidence"}
         ]
         state["question"]=f"Research {query} through a sequence of search, result assessment, full-page reading, and evidence extraction. Preserve the evidence chain and report unresolved gaps. Case {qid}."
-        state["retrieval_context"].update({"prior_steps":[],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"]})
+        state["retrieval_context"].update({"prior_steps":[],"retrieval_history":[],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"]})
         target["payload"]={"action":"multi_step_retrieval","query":query,"steps":steps}
     elif cat=="evidence_extraction_synthesis":
         source={"title":f"Illustrative source extract about {topic}","url":"https://evidence.example.invalid/source",
