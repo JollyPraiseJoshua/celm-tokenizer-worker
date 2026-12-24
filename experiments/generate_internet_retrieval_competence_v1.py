@@ -228,7 +228,7 @@ def main():
           f.write(line+"\n"); digest.update((line+"\n").encode())
           by_cat[cat]+=1
           if p: live_counts[cat]+=1
-    manifest={"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.1",
+    manifest={"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.2",
       "target_records":TOTAL,"record_count":sum(by_cat.values()),"category_counts":dict(by_cat),
       "live_probe_count":len(probes),"records_linked_to_live_probes":dict(live_counts),
       "synthetic_scenarios":True,"live_observations_are_actual_gateway_responses":True,
