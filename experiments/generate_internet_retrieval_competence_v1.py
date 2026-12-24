@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate corrected CELM Internet Retrieval Competence Dataset v1.2."""
+"""Generate corrected CELM Internet Retrieval Competence Dataset v1.3."""
 from __future__ import annotations
 import collections, hashlib, json, uuid
 from datetime import datetime, timezone
@@ -104,7 +104,7 @@ def build(cat,j,probe):
     target={"action":ACTIONS[cat],"payload":{},"competence_goal":cat,
             "required_output":REQUIRED[cat],"must_not_invent_results":True}
     if cat=="web_search_execution":
-        state["question"]=f"Search the web for {query}. Return relevant sources and explain any evidence gaps. Case {qid}."
+        state["question"]=(f"Search the web for the exact query '{query}'. Return relevant sources and explain any evidence gaps." if probe else f"Search the web for {query}. Return relevant sources and explain any evidence gaps. Scenario reference {qid}.")
         target["payload"]={"action":"search_web","query":query,"source_preference":"authoritative_primary"}
     elif cat=="search_result_interpretation":
         candidates=[
@@ -121,13 +121,13 @@ def build(cat,j,probe):
                            "selection_criteria":["relevance","authority","freshness","scope","directness"]}
     elif cat=="webpage_reading":
         url=probe.get("url") if probe else f"https://docs.example.invalid/{j%97}/source"
-        state["question"]=f"Open and read {url}. Extract material that answers {topic}; distinguish page content from assumptions. Case {qid}."
+        state["question"]=(f"Open and read {url}. Summarize the page's actual content, identify its title and source, and distinguish page content from assumptions." if probe else f"Open and read {url}. Extract material that answers {topic}; distinguish page content from assumptions. Scenario reference {qid}.")
         target["payload"]={"action":"read_webpage","url":url,"extract_for":topic}
     elif cat=="image_retrieval":
-        state["question"]=f"Search for images that visually show {query}. Return distinct matching images, original source pages, descriptions, and attribution. Case {qid}."
+        state["question"]=(f"Search for images matching the exact query '{query}'. Return distinct matching images, original source pages, descriptions, and attribution." if probe else f"Search for images that visually show {query}. Return distinct matching images, original source pages, descriptions, and attribution. Scenario reference {qid}.")
         target["payload"]={"action":"search_images","query":query,"deduplicate":True,"require_source_page":True}
     elif cat=="video_retrieval":
-        state["question"]=f"Find videos that demonstrate or explain {query}. Verify that each result is a video page and return creator and watch URL. Case {qid}."
+        state["question"]=(f"Find videos matching the exact query '{query}'. Verify that each result is a video page and return creator and watch URL." if probe else f"Find videos that demonstrate or explain {query}. Verify that each result is a video page and return creator and watch URL. Scenario reference {qid}.")
         target["payload"]={"action":"search_videos","query":query,"require_video_page":True}
     elif cat=="query_refinement":
         initial=f"{topic}"
@@ -152,7 +152,7 @@ def build(cat,j,probe):
           {"step":4,"action":"extract_and_synthesize","input":{"claim":topic,"source_ref":"step_3.simulated_output.page"},"purpose":"extract supported evidence","simulated_output":{"evidence":simulated_evidence,"limitations":["synthetic content is not external factual evidence"]}}
         ]
         state["question"]=f"Using this explicitly synthetic retrieval trace, research {topic} within {scope}. Follow search, result assessment, page reading, and evidence extraction in order. At each step use the preceding output, preserve provenance, and identify what the synthetic evidence cannot establish. Case {qid}."
-        state["retrieval_context"].update({"prior_steps":[],"retrieval_history":[],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"],"scenario_is_synthetic":True,"synthetic_trace_outputs_supplied":True})
+        state["retrieval_context"].update({"prior_steps":steps[:3],"retrieval_history":[{"step":x["step"],"action":x["action"],"status":"simulated_success","output":x["simulated_output"],"provenance":"synthetic_training_output"} for x in steps[:3]],"action_sequence":[x["action"] for x in steps],"required_sequence":["search_web","interpret_search_results","read_webpage","extract_and_synthesize"],"scenario_is_synthetic":True,"synthetic_trace_outputs_supplied":True})
         target["payload"]={"action":"multi_step_retrieval","query":query,"steps":steps}
     elif cat=="evidence_extraction_synthesis":
         source={"title":f"Illustrative source extract about {topic}","url":"https://evidence.example.invalid/source",
@@ -205,7 +205,7 @@ def build(cat,j,probe):
         state["retrieval_context"]["scenario_is_synthetic"]=True
     target["payload"]["case_id"]=qid
     return {
-      "id":str(uuid.uuid5(NS,qid)),"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.2",
+      "id":str(uuid.uuid5(NS,qid)),"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.3",
       "category":cat,"state":state,"target":target,
       "rationale":"Perform the specified retrieval operation, inspect the actual returned evidence, assess source quality and sufficiency, preserve provenance, and disclose uncertainty or failure.",
       "provenance":{"record_origin":"generated_from_task_specific_competence_template",
@@ -228,7 +228,7 @@ def main():
           f.write(line+"\n"); digest.update((line+"\n").encode())
           by_cat[cat]+=1
           if p: live_counts[cat]+=1
-    manifest={"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.2",
+    manifest={"dataset":"CELM Internet Retrieval Competence Dataset","version":"1.3",
       "target_records":TOTAL,"record_count":sum(by_cat.values()),"category_counts":dict(by_cat),
       "live_probe_count":len(probes),"records_linked_to_live_probes":dict(live_counts),
       "synthetic_scenarios":True,"live_observations_are_actual_gateway_responses":True,
