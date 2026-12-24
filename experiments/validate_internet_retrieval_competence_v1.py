@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict structural and task-semantic validation for CELM Internet Retrieval Competence Dataset v1.1."""
+"""Strict structural and task-semantic validation for CELM Internet Retrieval Competence Dataset v1.2."""
 from __future__ import annotations
 import collections, hashlib, json, sys
 from pathlib import Path
@@ -36,7 +36,7 @@ live_raw=LIVE.read_bytes(); live=json.loads(live_raw.decode("utf-8")); probes=li
 if hashlib.sha256(live_raw).hexdigest()!=manifest.get("live_probe_file_sha256"): fail("Live probe hash mismatch.")
 if live.get("database_writes_performed") is not False or live.get("training_performed") is not False: fail("Live probe capture was not read-only.")
 if manifest.get("sha256_jsonl")!=digest: fail("Dataset SHA-256 mismatch.")
-if manifest.get("version")!="1.1" or manifest.get("record_count")!=EXPECTED or manifest.get("target_records")!=EXPECTED: fail("Manifest version/count mismatch.")
+if manifest.get("version")!="1.2" or manifest.get("record_count")!=EXPECTED or manifest.get("target_records")!=EXPECTED: fail("Manifest version/count mismatch.")
 if manifest.get("held_out_evaluation_records_included")!=0 or manifest.get("held_out_records_excluded")!=101: fail("Held-out evaluation exclusion mismatch.")
 if manifest.get("human_expert_reviewed") is not False: fail("Human review disclosure incorrect.")
 probe_map={p.get("probe_id"):p for p in probes}
@@ -46,7 +46,7 @@ lines=raw.decode("utf-8").splitlines()
 for n,line in enumerate(lines,1):
  try: r=json.loads(line)
  except Exception: fail(f"line {n}: invalid JSON"); continue
- if r.get("version")!="1.1" or r.get("dataset")!="CELM Internet Retrieval Competence Dataset": fail(f"line {n}: wrong dataset/version")
+ if r.get("version")!="1.2" or r.get("dataset")!="CELM Internet Retrieval Competence Dataset": fail(f"line {n}: wrong dataset/version")
  rid=r.get("id")
  if not rid or rid in ids: fail(f"line {n}: missing/duplicate ID")
  ids.add(rid)
@@ -69,12 +69,20 @@ for n,line in enumerate(lines,1):
  if cat=="query_refinement":
   initial=ctx.get("initial_query"); refined=payload.get("refined_query")
   if not initial or not refined or initial==refined or initial not in q or refined not in json.dumps(payload): fail(f"line {n}: query refinement lacks distinct initial/refined query")
-  if len(payload.get("constraints_added",[]))<2: fail(f"line {n}: refinement constraints insufficient")
+  if ctx.get("context") not in ("the initial query is too broad and needs an explicit scope","the initial query lacks an authoritative-source constraint","the initial query lacks a publication-date constraint"): fail(f"line {n}: irrelevant query-refinement context")
+  if set(payload.get("constraints_added",[]))!={"scope","official_primary_source","publication_date"}: fail(f"line {n}: refinement constraints inaccurate or incomplete")
+  ev=payload.get("constraint_evidence",{})
+  if ev.get("scope")!=s.get("scope") or ev.get("official_primary_source") not in refined.lower() or ev.get("publication_date") not in refined.lower(): fail(f"line {n}: refinement constraint evidence does not match query")
  if cat=="multi_step_retrieval":
   steps=payload.get("steps",[])
   acts=[x.get("action") for x in steps if isinstance(x,dict)]
   if len(steps)<4 or acts!=["search_web","interpret_search_results","read_webpage","extract_and_synthesize"]: fail(f"line {n}: multi-step sequence incomplete or misordered")
   if ctx.get("prior_steps")!=[] or "retrieval_history" not in ctx: fail(f"line {n}: missing explicit prior-state/history")
+  if not ctx.get("synthetic_trace_outputs_supplied"): fail(f"line {n}: multi-step synthetic outputs missing")
+  for ix,step in enumerate(steps):
+   if not isinstance(step.get("simulated_output"),dict): fail(f"line {n}: step {ix+1} has no explicit output")
+   if ix>0 and not any(str(v).startswith(f"step_{ix}.") for v in step.get("input",{}).values()): fail(f"line {n}: step {ix+1} does not consume preceding output")
+   if "<" in json.dumps(step) or ">" in json.dumps(step): fail(f"line {n}: unresolved placeholder dependency")
  if cat=="search_result_interpretation":
   candidates=ctx.get("candidate_results",[])
   if len(candidates)<3 or len({x.get("id") for x in candidates})<3 or not ctx.get("candidate_data_is_synthetic"): fail(f"line {n}: candidate result set missing/unclear")
@@ -84,6 +92,7 @@ for n,line in enumerate(lines,1):
  if cat=="source_validation_citation":
   src=ctx.get("candidate_source",{})
   if not src.get("url") or not src.get("publisher") or not src.get("page_text") or not ctx.get("candidate_is_synthetic"): fail(f"line {n}: source validation candidate incomplete")
+  if ".example.invalid" not in src.get("url","") or src.get("publisher")!="Unverified publisher" or src.get("date")!="unknown": fail(f"line {n}: source-validation synthetic uncertainty must be explicit")
  if cat=="retrieval_failure_recovery":
   if not ctx.get("failed_attempt",{}).get("failure") or not t.get("failure_handling"): fail(f"line {n}: failure state or policy missing")
  if cat in ("web_search_execution","image_retrieval","video_retrieval","webpage_reading"):
@@ -113,7 +122,7 @@ for ref,num in live_refs.items():
  if num!=1: fail(f"live probe {ref} claimed by {num} records")
 if len(lines)!=EXPECTED or len(ids)!=EXPECTED or len(questions)!=EXPECTED or len(states)!=EXPECTED: fail("Total/unique count mismatch.")
 if manifest.get("category_counts")!={k:PER for k in CATS}: fail("Manifest category counts mismatch.")
-report={"dataset":"CELM Internet Retrieval Competence Dataset v1.1","records":len(lines),
+report={"dataset":"CELM Internet Retrieval Competence Dataset v1.2","records":len(lines),
  "unique_ids":len(ids),"unique_questions":len(questions),"unique_states":len(states),
  "category_counts":dict(counts),"scenario_families":{k:len(v) for k,v in families.items()},
  "source_modes":dict(source_modes),"live_probe_references":len(live_refs),
