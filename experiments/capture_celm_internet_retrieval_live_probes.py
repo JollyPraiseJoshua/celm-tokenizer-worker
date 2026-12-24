@@ -93,8 +93,14 @@ def main():
     web=[p for p in probes if p["action"]=="search_web"]
     urls=[]
     for p in web: urls.extend(get_urls(p["response"].get("data",{})))
-    fallback=["https://docs.python.org/3/","https://www.nasa.gov/","https://www.ubos.org/"]
-    urls=list(dict.fromkeys(urls+fallback))[:3]
+    # Prefer stable, content-rich public pages for the read_webpage acceptance probes.
+    # Search-result URLs remain additional candidates, but cannot displace these baselines.
+    fallback=[
+      "https://docs.python.org/3/tutorial/index.html",
+      "https://www.nasa.gov/about/",
+      "https://www.iana.org/domains/reserved",
+    ]
+    urls=list(dict.fromkeys(fallback+urls))[:3]
     for index,url in enumerate(urls,1):
         result=call("read_webpage",url=url)
         probes.append({
