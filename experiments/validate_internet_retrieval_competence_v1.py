@@ -76,6 +76,9 @@ for line_no,line in enumerate(lines,1):
     families[cat].add(state.get("scenario_family"))
     if target.get("action") not in CATEGORIES[cat]:
         errors.append(f"Line {line_no}: category/action mismatch")
+    payload=(target.get("payload") or {})
+    if cat in {"source_validation_citation","retrieval_failure_recovery"} and target.get("action") != payload.get("action"):
+        errors.append(f"Line {line_no}: target action does not match executable payload action")
     if target.get("must_not_invent_results") is not True:
         errors.append(f"Line {line_no}: missing no-fabrication requirement")
     if record.get("quality_metadata",{}).get("held_out_evaluation_records_excluded") is not True:
