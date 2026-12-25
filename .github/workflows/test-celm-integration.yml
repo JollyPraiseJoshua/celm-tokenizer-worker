@@ -1,0 +1,33 @@
+name: CELM tokenizer and neural-network integration smoke test
+
+on:
+  push:
+    paths:
+      - ".github/workflows/test-celm-integration.yml"
+      - "experiments/test_celm_integration.py"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-lm.txt
+      - name: Download verified tokenizer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+      - name: Test tokenizer, model dimensions, forward and backward pass
+        run: python experiments/test_celm_integration.py
