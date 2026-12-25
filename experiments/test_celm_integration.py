@@ -59,8 +59,13 @@ def main():
     pad_id = special_ids["<|pad|>"]
     eos_id = special_ids["<|eos|>"]
     model = CELMTinyGPT(vocab_size, seq_len=16, pad_id=pad_id)
-    x = torch.tensor([encoded[0][:15] + [eos_id]], dtype=torch.long)
-    y = torch.tensor([encoded[0][1:16]], dtype=torch.long)
+    sequence = list(encoded[0]) + [eos_id]
+    if len(sequence) < 17:
+        sequence.extend([pad_id] * (17 - len(sequence)))
+    x = torch.tensor([sequence[:16]], dtype=torch.long)
+    y_values = sequence[1:17]
+    y_values = [token if token != pad_id else -100 for token in y_values]
+    y = torch.tensor([y_values], dtype=torch.long)
     assert x.shape == (1, 16) and y.shape == (1, 16)
     logits = model(x)
     assert logits.shape == (1, 16, vocab_size), tuple(logits.shape)
