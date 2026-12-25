@@ -1,11 +1,7 @@
 name: CELM first combined-corpus neural-network training
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "experiments/train_celm_neural_network.py"
-      - ".github/workflows/train-celm-neural-network.yml"
+  # Manual-only: code updates must never start model training unexpectedly.
   workflow_dispatch:
 
 permissions:
@@ -36,38 +32,44 @@ jobs:
       - name: Install CELM dependencies
         run: python -m pip install -r requirements-lm.txt
 
-      - name: Download tokenizer v0.3 from successful Run 13
+      - name: Download current verified tokenizer artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p tokenizer-artifact
-          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
           test -s tokenizer-artifact/training-report.json
 
-      - name: Validate tokenizer artifact provenance and vocabulary
+      - name: Validate tokenizer provenance, hash, vocabulary, and merge rules
         run: |
           python - <<'PY'
-          import json
+          import hashlib, json
           from tokenizers import Tokenizer
           p = "tokenizer-artifact/celm-tokenizer.json"
+          raw = open(p, "rb").read()
+          assert hashlib.sha256(raw).hexdigest() == "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
           t = Tokenizer.from_file(p)
           report = json.load(open("tokenizer-artifact/training-report.json", encoding="utf-8"))
           assert t.get_vocab_size() == 32000, t.get_vocab_size()
+          assert len(t.to_str() and json.loads(t.to_str())["model"]["merges"]) == 31739
           assert report["tokenizer_version"] == "celm-byte-bpe-0.3"
-          assert report["corpus_integrity"]["record_count"] == 34075
-          assert report["corpus_integrity"]["character_count"] == 22436836
+          assert report["corpus_integrity"]["record_count"] == 187673
+          assert report["corpus_integrity"]["character_count"] == 264259439
           assert report["tokenizer"]["round_trip_passed"] is True
-          print("Tokenizer verified:", t.get_vocab_size(), "tokens")
+          expected = {"<|endoftext|>": 0, "<|pad|>": 1, "<|unk|>": 2, "<|bos|>": 3, "<|eos|>": 4}
+          for token, token_id in expected.items():
+              assert t.token_to_id(token) == token_id, (token, t.token_to_id(token))
+          print("Tokenizer verified:", t.get_vocab_size(), "vocabulary entries and 31,739 merge rules")
           PY
 
-      - name: Train CELM on the complete approved training corpus
+      - name: Train CELM on the complete approved train and validation corpus
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_EXPECTED_RAW_TRAIN_RECORDS: "37816"
-          CELM_EXPECTED_TRAIN_RECORDS: "37616"
-          CELM_EXPECTED_TRAIN_CHARS: "23859403"
+          CELM_EXPECTED_RAW_TRAIN_RECORDS: "191414"
+          CELM_EXPECTED_TRAIN_RECORDS: "191214"
+          CELM_EXPECTED_TRAIN_CHARS: "265682006"
           CELM_EXPECTED_VOCAB_SIZE: "32000"
           CELM_SEQUENCE_LENGTH: "128"
           CELM_BATCH_SIZE: "16"
