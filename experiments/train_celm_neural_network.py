@@ -25,15 +25,16 @@ OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
 TOKENIZER_FILE = Path("tokenizer-artifact/celm-tokenizer.json")
 TRAIN_VIEW = "tokenizer_training_snapshot_v1"
 ADDITIONAL_TRAIN_VIEW = "tokenizer_validation_snapshot_v1"
-EXPECTED_RAW_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_RAW_TRAIN_RECORDS", "37816"))
-EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "37616"))
-EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "23859403"))
+EXPECTED_RAW_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_RAW_TRAIN_RECORDS", "191414"))
+EXPECTED_TRAIN_RECORDS = int(os.getenv("CELM_EXPECTED_TRAIN_RECORDS", "191214"))
+EXPECTED_TRAIN_CHARS = int(os.getenv("CELM_EXPECTED_TRAIN_CHARS", "265682006"))
 EXPECTED_VOCAB_SIZE = int(os.getenv("CELM_EXPECTED_VOCAB_SIZE", "32000"))
 SEQ_LEN = int(os.getenv("CELM_SEQUENCE_LENGTH", "128"))
 BATCH_SIZE = int(os.getenv("CELM_BATCH_SIZE", "16"))
 EPOCHS = int(os.getenv("CELM_EPOCHS", "1"))
 SEED = 20261215
 IGNORE_ID = -100
+EXPECTED_TOKENIZER_SHA256 = "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
 
 
 def required(name: str) -> str:
@@ -227,6 +228,10 @@ def main():
     device = torch.device("cpu")
     OUT.mkdir(parents=True, exist_ok=True)
 
+    tokenizer_bytes = TOKENIZER_FILE.read_bytes()
+    actual_tokenizer_sha256 = hashlib.sha256(tokenizer_bytes).hexdigest()
+    if actual_tokenizer_sha256 != EXPECTED_TOKENIZER_SHA256:
+        raise RuntimeError(f"Tokenizer SHA-256 mismatch: {actual_tokenizer_sha256}")
     tokenizer = Tokenizer.from_file(str(TOKENIZER_FILE))
     vocab_size = tokenizer.get_vocab_size()
     if vocab_size != EXPECTED_VOCAB_SIZE:
@@ -328,7 +333,8 @@ def main():
             "vocabulary_size": vocab_size,
             "pad_token_id": pad_id,
             "eos_token_id": eos_id,
-            "artifact_source_run_id": "49576474789",
+            "artifact_source_run_id": "51797432376",
+            "artifact_sha256": EXPECTED_TOKENIZER_SHA256,
         },
         "settings": {"sequence_length": SEQ_LEN, "batch_size": BATCH_SIZE, "epochs": EPOCHS, "seed": SEED},
         "training_corpus": train_audit,
