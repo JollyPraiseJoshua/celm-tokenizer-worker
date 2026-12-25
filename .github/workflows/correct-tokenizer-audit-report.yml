@@ -1,0 +1,42 @@
+name: Correct CELM tokenizer audit report
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/correct_tokenizer_report.py"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Supabase client
+        run: python -m pip install supabase==2.27.2
+      - name: Download the exact trained tokenizer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+      - name: Correct report and verify Supabase persistence
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/correct_tokenizer_report.py
+      - name: Upload corrected tokenizer audit package
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-tokenizer-artifacts-corrected
+          path: tokenizer-artifact/
+          if-no-files-found: error
+          retention-days: 90
