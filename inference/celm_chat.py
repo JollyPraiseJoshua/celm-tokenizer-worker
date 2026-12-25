@@ -10,6 +10,7 @@ Required environment:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from train_celm_neural_network import CELMTinyGPT
 from celm_prompt_format import build_controller_prompt
 
 EXPECTED_TOKENIZER_VERSION = "celm-byte-bpe-0.3"
+EXPECTED_TOKENIZER_SHA256 = "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
 
 
 def required(name: str) -> str:
@@ -155,6 +157,8 @@ class CELMChat:
         if not checkpoint_path.is_file():
             raise RuntimeError(f"Neural-network checkpoint not found: {checkpoint_path}")
 
+        tokenizer_bytes = tokenizer_path.read_bytes()
+        actual_tokenizer_sha256 = hashlib.sha256(tokenizer_bytes).hexdigest()
         self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         config = checkpoint["config"]
@@ -167,6 +171,11 @@ class CELMChat:
                 f"Checkpoint expects tokenizer {tokenizer_version!r}; "
                 f"this inference runner requires {EXPECTED_TOKENIZER_VERSION!r}."
             )
+        expected_tokenizer_sha256 = config.get("tokenizer_sha256")
+        if not expected_tokenizer_sha256 or actual_tokenizer_sha256 != expected_tokenizer_sha256:
+            raise RuntimeError("Checkpoint tokenizer SHA-256 does not match the supplied tokenizer artifact.")
+        if actual_tokenizer_sha256 != EXPECTED_TOKENIZER_SHA256:
+            raise RuntimeError("Supplied tokenizer artifact is not the approved CELM tokenizer release.")
         actual_vocab_size = self.tokenizer.get_vocab_size()
         if int(config["vocab_size"]) != actual_vocab_size:
             raise RuntimeError(
