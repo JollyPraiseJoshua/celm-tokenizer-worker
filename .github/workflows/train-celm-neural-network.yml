@@ -1,7 +1,10 @@
 name: CELM first combined-corpus neural-network training
 
 on:
-  # Manual-only: code updates must never start model training unexpectedly.
+  # The first full-corpus training is explicitly started by this reviewed workflow update.
+  push:
+    paths:
+      - ".github/workflows/train-celm-neural-network.yml"
   workflow_dispatch:
 
 permissions:
