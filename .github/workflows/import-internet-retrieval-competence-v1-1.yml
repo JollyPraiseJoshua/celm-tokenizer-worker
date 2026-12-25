@@ -1,0 +1,49 @@
+name: Import CELM Internet Retrieval Competence v1.1 into Supabase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/insert_internet_retrieval_competence_v1_1.py"
+      - ".github/workflows/import-internet-retrieval-competence-v1-1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: celm-internet-retrieval-v1-1-supabase-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out CELM
+        uses: actions/checkout@v4
+
+      - name: Download the exact validated v1.1 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: celm-internet-retrieval-competence-v1-1-prepared
+          repository: JollyPraiseJoshua/celm-tokenizer-worker
+          run-id: 51635887845
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ./internet-retrieval-artifact
+
+      - name: Place validated files at importer paths
+        run: |
+          cp internet-retrieval-artifact/celm-internet-retrieval-competence-v1.jsonl .
+          cp internet-retrieval-artifact/celm-internet-retrieval-competence-v1-manifest.json .
+          cp internet-retrieval-artifact/celm-internet-retrieval-competence-v1-validation.json .
+
+      - name: Install Supabase client
+        run: python -m pip install supabase==2.27.2
+
+      - name: Verify and import 50,200 records into celm.training_examples
+        env:
+          SUPABASE_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python experiments/insert_internet_retrieval_competence_v1_1.py
