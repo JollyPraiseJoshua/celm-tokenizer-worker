@@ -318,6 +318,7 @@ def main():
             "pad_token_id": pad_id,
             "eos_token_id": eos_id,
             "tokenizer_version": "celm-byte-bpe-0.3",
+            "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
         },
         "training_seed": SEED,
     }, checkpoint)
@@ -335,6 +336,7 @@ def main():
             "eos_token_id": eos_id,
             "artifact_source_run_id": "51797432376",
             "artifact_sha256": EXPECTED_TOKENIZER_SHA256,
+            "merge_count": 31739,
         },
         "settings": {"sequence_length": SEQ_LEN, "batch_size": BATCH_SIZE, "epochs": EPOCHS, "seed": SEED},
         "training_corpus": train_audit,
