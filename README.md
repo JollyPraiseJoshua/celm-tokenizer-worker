@@ -16,9 +16,9 @@ A GitHub Actions worker for training CELM's first English byte-level BPE tokeniz
 - Tokenizer version: `celm-byte-bpe-0.3`
 - Algorithm: byte-level BPE
 - Source: `celm.tokenizer_training_snapshot_v1`
-- Verified corpus: 87,273 records and 70,620,598 characters
+- Verified corpus: 187,673 records and 264,259,439 characters
 - Vocabulary: 32,000 tokens (256 byte tokens and 5 reserved special tokens before learned merges)
-- Learned merges: 31,735
+- Learned merges: 31,739 (including three merge rules whose text begins with `#`; only the first line of `celm-merges.txt` is a format header)
 - Special-token IDs: `<|endoftext|>` 0, `<|pad|>` 1, `<|unk|>` 2, `<|bos|>` 3, `<|eos|>` 4
 
 The worker stops if the prepared snapshot differs from the expected record or character counts or fails integrity checks.
@@ -73,14 +73,14 @@ A small, CPU-only next-token prediction experiment is provided separately:
 - Dependencies: `requirements-lm.txt`
 - Loads `celm-byte-bpe-0.3` from the private Supabase Storage bucket through the `celm.tokenizer_versions` registry, verifies the tokenizer SHA-256, and checks the 32,000-token vocabulary and special-token IDs.
 - Runs `experiments/test_tokenizer_integration.py` before any model training to verify text round trips, token ID bounds, embedding/output dimensions, and finite network logits.
-- Reads only approved, quality-passed `train` and `validation` rows from the 25,000-record Q&A pilot dataset.
-- Defaults to 512 training records, 64 validation records, sequence length 128, and 2 epochs.
+- Reads the deduplicated union of the approved training snapshot and the former validation snapshot: 191,414 source rows, 191,214 unique records, and 265,682,006 characters. It does not read the held-out test split.
+- Uses sequence length 128, batch size 16, and one initial epoch in the first full-corpus run.
 - Deduplicates using stored content hashes within each split.
-- Never reads the held-out test split or the separate 101-record tokenizer evaluation set.
+- Never reads the held-out test split or the separate 101-record evaluation set.
 - Initializes token and position embeddings with a small normal distribution, with the padding embedding kept at zero.
 - Records initial validation loss and logit scale, and includes eight fixed greedy-generation diagnostic prompts covering definitions, explanations, lists, science, basic maths, coding, grammar, and instructions. The report records continuation length, token diversity, and whether generation stopped at EOS or reached its token limit.
 - Writes a small model checkpoint and report as a 14-day GitHub Actions artifact.
-- Does not write model weights, training status, or any other data to Supabase.
+- Does not write model weights, training status, or any training examples to Supabase; the checkpoint and report are uploaded as a GitHub Actions artifact.
 
 To run it, open **Actions → CELM tiny language-model pilot → Run workflow** and keep the default inputs for the first experiment. This is a pipeline smoke test, not a claim that CELM is already a capable assistant. Review the validation loss and training report before deciding whether to scale up.
 
