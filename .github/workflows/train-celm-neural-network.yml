@@ -1,10 +1,11 @@
 name: CELM first combined-corpus neural-network training
 
 on:
-  # Run when the training implementation changes; manual reruns remain available.
+  # Run when training code or its dependencies change; manual reruns remain available.
   push:
     paths:
       - "experiments/train_celm_neural_network.py"
+      - "requirements-lm.txt"
       - ".github/workflows/train-celm-neural-network.yml"
   workflow_dispatch:
 
