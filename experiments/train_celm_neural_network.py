@@ -147,34 +147,59 @@ def validate_combined_rows(rows: list[dict], expected_raw_count: int, expected_u
     }
 
 class WindowDataset(Dataset):
-    def __init__(self, texts: list[str], tokenizer: Tokenizer, seq_len: int, eos_id: int, pad_id: int):
-        self.examples: list[tuple[torch.Tensor, torch.Tensor]] = []
+    """Disk-backed token windows; avoids retaining millions of Python tensors in RAM."""
+    def __init__(self, texts: list[str], tokenizer: Tokenizer, seq_len: int, eos_id: int, pad_id: int, cache_file: Path):
+        import numpy as np
+        self.seq_len = seq_len
+        self.pad_id = pad_id
+        self.cache_file = cache_file
+        self.record_offsets: list[int] = []
+        self.record_lengths: list[int] = []
+        self.cumulative_windows: list[int] = []
         self.token_count = 0
-        for text in texts:
-            ids = tokenizer.encode(text).ids + [eos_id]
-            self.token_count += len(ids)
-            for start in range(0, len(ids) - 1, seq_len):
-                chunk = ids[start : start + seq_len + 1]
-                if len(chunk) < 2:
+        total_windows = 0
+        with cache_file.open("wb") as stream:
+            for index, text in enumerate(texts, start=1):
+                ids = tokenizer.encode(text).ids
+                ids.append(eos_id)
+                if len(ids) < 2:
                     continue
-                x_ids = chunk[:-1]
-                y_ids = chunk[1:]
-                valid = len(x_ids)
-                if valid < seq_len:
-                    x_ids = x_ids + [pad_id] * (seq_len - valid)
-                    y_ids = y_ids + [IGNORE_ID] * (seq_len - valid)
-                self.examples.append((
-                    torch.tensor(x_ids, dtype=torch.long),
-                    torch.tensor(y_ids, dtype=torch.long),
-                ))
-        if not self.examples:
+                self.record_offsets.append(self.token_count)
+                self.record_lengths.append(len(ids))
+                windows = (len(ids) - 1 + seq_len - 1) // seq_len
+                total_windows += windows
+                self.cumulative_windows.append(total_windows)
+                np.asarray(ids, dtype=np.uint32).tofile(stream)
+                self.token_count += len(ids)
+                if index % 5000 == 0:
+                    print(f"Tokenized {index:,}/{len(texts):,} corpus records; {self.token_count:,} tokens cached", flush=True)
+        if not self.cumulative_windows:
             raise RuntimeError("Tokenization produced no usable next-token windows.")
+        self.tokens = np.memmap(cache_file, dtype=np.uint32, mode="r")
+        self.window_count = total_windows
+        print(f"Disk-backed token cache ready: {self.token_count:,} tokens, {self.window_count:,} windows", flush=True)
 
     def __len__(self):
-        return len(self.examples)
+        return self.window_count
 
     def __getitem__(self, index):
-        return self.examples[index]
+        from bisect import bisect_right
+        import numpy as np
+        record_index = bisect_right(self.cumulative_windows, index)
+        previous_windows = self.cumulative_windows[record_index - 1] if record_index else 0
+        local_window = index - previous_windows
+        start = local_window * self.seq_len
+        record_offset = self.record_offsets[record_index]
+        record_length = self.record_lengths[record_index]
+        available = min(self.seq_len + 1, record_length - start)
+        chunk = np.asarray(self.tokens[record_offset + start:record_offset + start + available], dtype=np.int64)
+        x = np.full(self.seq_len, self.pad_id, dtype=np.int64)
+        y = np.full(self.seq_len, IGNORE_ID, dtype=np.int64)
+        valid = max(0, len(chunk) - 1)
+        if valid:
+            x[:valid] = chunk[:-1]
+            y[:valid] = chunk[1:]
+        return torch.from_numpy(x), torch.from_numpy(y)
 
 
 class CELMTinyGPT(nn.Module):
@@ -274,19 +299,21 @@ def main():
     }
     print("All approved train and former validation records are included; held-out 101-record evaluation set is not queried.", flush=True)
 
-    train_data = WindowDataset(train_texts, tokenizer, SEQ_LEN, eos_id, pad_id)
+    # Shuffle records once, then tokenize them into a compact disk-backed cache.
+    random.shuffle(train_texts)
+    token_cache = OUT / "celm-training-tokens.bin"
+    train_data = WindowDataset(train_texts, tokenizer, SEQ_LEN, eos_id, pad_id, token_cache)
     train_loader = DataLoader(
-        train_data, batch_size=BATCH_SIZE, shuffle=True, num_workers=0,
-        generator=torch.Generator().manual_seed(SEED)
-    )
-    train_metrics_loader = DataLoader(
-        train_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0
+        train_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0,
+        pin_memory=False
     )
 
     model = CELMTinyGPT(vocab_size, SEQ_LEN, pad_id).to(device)
-    initial_training_metrics = evaluate(model, train_metrics_loader, device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-4, weight_decay=0.05)
     history = []
+    steps_per_epoch = len(train_loader)
+    checkpoint = OUT / "celm-neural-network.pt"
+    global_step = 0
     for epoch in range(1, EPOCHS + 1):
         model.train()
         loss_sum = 0.0
@@ -305,26 +332,58 @@ def main():
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
+            global_step += 1
             loss_sum += float(loss.item())
             steps += 1
             target_tokens += int(y.ne(IGNORE_ID).sum().item())
-            if step % 100 == 0:
+            if step % 50 == 0 or step == 1:
                 print(json.dumps({
-                    "epoch": epoch, "step": step, "total_steps": len(train_loader),
-                    "mean_batch_loss": loss_sum / steps, "target_tokens_seen": target_tokens
+                    "event": "training_progress", "epoch": epoch, "step": step,
+                    "steps_per_epoch": steps_per_epoch, "global_step": global_step,
+                    "mean_batch_loss": loss_sum / steps,
+                    "target_tokens_seen": target_tokens,
+                    "corpus_records": train_audit["record_count"]
                 }), flush=True)
-        training_metrics = evaluate(model, train_metrics_loader, device)
+            if global_step % 2000 == 0:
+                torch.save({
+                    "state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "config": {
+                        "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
+                        "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
+                        "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
+                        "tokenizer_version": "celm-byte-bpe-0.3",
+                        "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
+                    },
+                    "epoch": epoch, "global_step": global_step,
+                }, OUT / f"celm-checkpoint-step-{global_step}.pt")
+                print(f"Saved recovery checkpoint at global step {global_step:,}", flush=True)
+
         epoch_report = {
             "epoch": epoch,
             "mean_train_batch_loss": loss_sum / max(steps, 1),
             "training_steps": steps,
             "training_target_tokens": target_tokens,
-            "training_metrics": training_metrics,
+            "training_metrics": {
+                "mean_batch_loss": loss_sum / max(steps, 1),
+                "target_tokens": target_tokens,
+            },
         }
         history.append(epoch_report)
-        print(json.dumps(epoch_report), flush=True)
+        torch.save({
+            "state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "config": {
+                "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
+                "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
+                "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
+                "tokenizer_version": "celm-byte-bpe-0.3",
+                "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
+            },
+            "epoch": epoch, "global_step": global_step,
+        }, checkpoint)
+        print(json.dumps({"event": "epoch_complete", **epoch_report}), flush=True)
 
-    checkpoint = OUT / "celm-neural-network.pt"
     torch.save({
         "state_dict": model.state_dict(),
         "config": {
@@ -362,8 +421,7 @@ def main():
         "training_split_composition": original_split_counts,
         "training_windows": len(train_data),
         "training_token_count_including_eos": train_data.token_count,
-        
-        "initial_training_metrics": initial_training_metrics,
+        "checkpoint_interval_steps": 2000,
         "epoch_history": history,
         "held_out_evaluation_set_used": False,
         "held_out_evaluation_records_reserved": 101,
@@ -385,6 +443,7 @@ def main():
         "final_training_metrics": history[-1]["training_metrics"],
         "checkpoint": checkpoint.name,
     }, indent=2), flush=True)
+    token_cache.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
