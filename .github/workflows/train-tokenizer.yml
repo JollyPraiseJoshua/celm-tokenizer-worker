@@ -1,12 +1,7 @@
 name: Train CELM tokenizer
-# Retry after repairing and independently verifying the training snapshot.
+# Tokenizer training is manual-only; code maintenance must not retrain it automatically.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "trainer/train_tokenizer.py"
-      - ".github/workflows/train-tokenizer.yml"
   workflow_dispatch:
     inputs:
       vocab_size:
