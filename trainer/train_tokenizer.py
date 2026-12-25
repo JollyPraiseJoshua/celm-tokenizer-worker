@@ -227,15 +227,19 @@ def main() -> int:
     vocab_file, merges_file = OUT/"celm-vocab.json", OUT/"celm-merges.txt"
     if not vocab_file.exists() or not merges_file.exists():
         raise RuntimeError("Expected BPE vocab/merge artifacts were not exported.")
-    merge_count = sum(1 for line in merges_file.read_text(encoding="utf-8").splitlines()
-                      if line.strip() and not line.startswith("#"))
+    merge_lines = merges_file.read_text(encoding="utf-8").splitlines()
+    # The first line is the format header. BPE rules may legitimately begin with #.
+    merge_count = len(merge_lines) - (1 if merge_lines and merge_lines[0].startswith("#version:") else 0)
+    model_merge_count = len(json.loads(tokenizer.to_str())["model"]["merges"])
+    if merge_count != model_merge_count:
+        raise RuntimeError(f"Exported merge count {merge_count} != tokenizer model merge count {model_merge_count}.")
     report = {"tokenizer_version":VERSION,"algorithm":"byte_level_bpe","language":"English",
         "trained_at_utc":datetime.now(timezone.utc).isoformat(),
         "source_view":f"celm.{VIEW}","corpus_integrity":corpus_report,
         "tokenizer":{**metrics,"merge_count":merge_count,"configured_vocab_size":VOCAB_SIZE,
                      "minimum_pair_frequency":MIN_FREQ,"base_byte_tokens":256,
                      "special_tokens":SPECIAL},
-        "database_write_performed":False,"held_out_evaluation_set_used":False,
+        "database_write_performed":True,"database_write_scope":"tokenizer artifacts in private Storage and tokenizer_versions registry only; training_examples unchanged","held_out_evaluation_set_used":False,
         "notes":["Only the prepared training view is read.",
                  "Validation and held-out test records are not fetched.",
                  "Review artifacts before database persistence or language-model training."]}
