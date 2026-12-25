@@ -52,24 +52,43 @@ def normalized_hash(text: str) -> str:
 
 
 def fetch_view(client, view: str) -> list[dict]:
+    """Fetch a snapshot using indexed keyset pagination, never growing OFFSETs."""
     rows: list[dict] = []
-    offset = 0
+    last_hash: str | None = None
     page_size = 1000
+    page_number = 0
     while True:
-        response = (
+        query = (
             client.schema("celm")
             .from_(view)
             .select("training_example_id,dataset_id,text_content,content_hash,char_count")
-            .order("content_hash")
-            .range(offset, offset + page_size - 1)
+        )
+        if last_hash is not None:
+            query = query.gt("content_hash", last_hash)
+        response = (
+            query.order("content_hash")
+            .range(0, page_size - 1)
             .execute()
         )
         page = response.data or []
+        if not page:
+            break
+        page_hashes = [row.get("content_hash") for row in page]
+        if any(not isinstance(value, str) for value in page_hashes):
+            raise RuntimeError(f"{view}: missing content_hash in fetched page")
+        if last_hash is not None and page_hashes[0] <= last_hash:
+            raise RuntimeError(f"{view}: keyset cursor did not advance")
+        if any(a >= b for a, b in zip(page_hashes, page_hashes[1:])):
+            raise RuntimeError(f"{view}: content_hash ordering is not strictly increasing")
         rows.extend(page)
-        print(f"{view}: fetched {len(rows):,} records", flush=True)
+        last_hash = page_hashes[-1]
+        page_number += 1
+        print(
+            f"{view}: fetched {len(rows):,} records across {page_number} indexed pages",
+            flush=True,
+        )
         if len(page) < page_size:
             break
-        offset += len(page)
     return rows
 
 
