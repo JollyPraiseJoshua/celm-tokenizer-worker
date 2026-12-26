@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: celm-first-neural-network-training-${{ github.ref }}
+  group: celm-first-neural-network-training-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/main' && 'main' || github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -122,6 +122,7 @@ jobs:
           CELM_BATCH_SIZE: "16"
           CELM_EPOCHS: "1"
           CELM_RESUME: "true"
+          CELM_REMOTE_CHECKPOINTS: "true"
           CELM_NN_OUTPUT_DIR: "neural-network-output"
         run: python experiments/train_celm_neural_network.py
 
