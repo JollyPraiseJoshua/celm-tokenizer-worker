@@ -260,6 +260,35 @@ def evaluate(model, loader, device):
     }
 
 
+CHECKPOINT_BUCKET = os.getenv("CELM_CHECKPOINT_BUCKET", "celm-training-checkpoints")
+CHECKPOINT_OBJECT = os.getenv("CELM_CHECKPOINT_OBJECT", "first-combined-corpus/latest.pt")
+
+def restore_remote_checkpoint(client, local_path: Path) -> None:
+    """Restore the latest durable checkpoint from private Supabase Storage."""
+    try:
+        payload = client.storage.from_(CHECKPOINT_BUCKET).download(CHECKPOINT_OBJECT)
+    except Exception as exc:
+        message = str(exc).lower()
+        if "not found" in message or ("object" in message and "exist" in message):
+            print("No remote CELM recovery checkpoint found; starting a fresh run.", flush=True)
+            return
+        raise RuntimeError(f"Could not download CELM recovery checkpoint: {exc}") from exc
+    temporary = local_path.with_suffix(local_path.suffix + ".download")
+    temporary.write_bytes(payload)
+    os.replace(temporary, local_path)
+    print(f"Restored durable CELM checkpoint from private storage ({len(payload):,} bytes).", flush=True)
+
+def persist_remote_checkpoint(client, local_path: Path) -> None:
+    """Upload the atomic local checkpoint to private Supabase Storage."""
+    try:
+        client.storage.from_(CHECKPOINT_BUCKET).upload(
+            CHECKPOINT_OBJECT, local_path.read_bytes(),
+            file_options={"upsert": "true", "content-type": "application/octet-stream"},
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Could not persist CELM recovery checkpoint to private storage: {exc}") from exc
+    print("Durable CELM recovery checkpoint uploaded to private storage.", flush=True)
+
 def save_recovery_checkpoint(path, model, optimizer, *, epoch, step, global_step, loss_sum, steps, target_tokens, history, config):
     """Atomically persist model, optimizer, RNG and exact loop position for resume."""
     payload = {
@@ -350,6 +379,8 @@ def main():
     steps_per_epoch = len(train_loader)
     checkpoint = OUT / "celm-neural-network.pt"
     recovery_checkpoint = OUT / "celm-resume-checkpoint.pt"
+    if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+        restore_remote_checkpoint(client, recovery_checkpoint)
     config = {
         "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
         "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
@@ -429,6 +460,8 @@ def main():
                     loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
                     history=history, config=config,
                 )
+                if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+                    persist_remote_checkpoint(client, recovery_checkpoint)
 
         epoch_report = {
             "epoch": epoch,
@@ -447,6 +480,8 @@ def main():
             loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
             history=history, config=config,
         )
+        if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+            persist_remote_checkpoint(client, recovery_checkpoint)
         torch.save({
             "state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
