@@ -36,7 +36,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p tokenizer-artifact
-          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
 
       - name: Download trained neural-network checkpoint
@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p neural-network-output
-          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-output
+          gh run download 51879212103 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-output
           test -s neural-network-output/celm-neural-network.pt
           test -s neural-network-output/training-report.json
 
@@ -54,6 +54,7 @@ jobs:
           CELM_CHECKPOINT: neural-network-output/celm-neural-network.pt
         run: |
           python - <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
@@ -62,7 +63,11 @@ jobs:
 
           tokenizer = Tokenizer.from_file(os.environ["CELM_TOKENIZER"])
           report = json.loads(Path("neural-network-output/training-report.json").read_text())
+          assert report["status"] == "completed"
           assert report["tokenizer"]["version"] == EXPECTED_TOKENIZER_VERSION
+          tokenizer_sha256 = hashlib.sha256(Path(os.environ["CELM_TOKENIZER"]).read_bytes()).hexdigest()
+          assert report["tokenizer"]["artifact_sha256"] == tokenizer_sha256
+          assert report["tokenizer"]["artifact_source_run_id"] == "51797432376"
           assert tokenizer.get_vocab_size() == 32000
 
           chat = CELMChat()
