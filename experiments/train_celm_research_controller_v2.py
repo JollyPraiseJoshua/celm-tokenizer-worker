@@ -64,6 +64,8 @@ def label_for(decision):
         return "answer"
     if "search the internal corpus first" in s or "break the task into linked subquestions" in s or "use internal records for stable context" in s:
         return "search_internal"
+    if any(phrase in s for phrase in ("read the official page", "open the source page", "read the webpage", "open and read", "read the source")):
+        return "read_webpage"
     if "ask one concise clarification" in s or "extract the exact entity, jurisdiction, date range, version" in s:
         return "insufficient"
     if "do not guess" in s or "do not manufacture confidence" in s:
@@ -78,6 +80,12 @@ def make_target(action, question, decision):
         return {"action":action,"queries":[question[:160]],"reason":rationale}
     if action=="search_web":
         return {"action":action,"query":question[:180],"reason":rationale}
+    if action=="read_webpage":
+        urls=re.findall(r"https?://[^\\s)\\]}>]+", decision)
+        if not urls:
+            # A URL must be present in the reviewed decision; never invent one.
+            return {"action":"insufficient","reason":"The reviewed decision requests webpage reading but contains no URL."}
+        return {"action":"read_webpage","urls":urls[:3],"reason":rationale}
     if action=="insufficient":
         return {"action":action,"reason":rationale}
     return {"action":"answer","reason":rationale}
