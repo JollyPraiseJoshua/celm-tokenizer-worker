@@ -356,6 +356,9 @@ def main():
         "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
         "tokenizer_version": "celm-byte-bpe-0.3",
         "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
+        "corpus_record_count": train_audit["record_count"],
+        "corpus_character_count": train_audit["character_count"],
+        "corpus_sha256": hashlib.sha256("".join(sorted(train_hashes)).encode("ascii")).hexdigest(),
     }
     global_step = 0
     start_epoch = 1
