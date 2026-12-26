@@ -52,7 +52,7 @@ def build_examples(rows,tok,seq):
     if len(qtarget)<seq:
      qids=qids[-(seq-len(qtarget)):]; qrow=qids+qtarget; qlabels=[IGNORE]*len(qids)+qtarget; qpad=seq-len(qrow)
      examples.append((qrow+[pad]*qpad,qlabels+[IGNORE]*qpad)); counts['query']+=1
-  elif cat in ('query_refinement','web_search_execution','image_retrieval','video_retrieval','webpage_reading'):
+  elif cat in ('internal_corpus_first','query_refinement','web_search_execution','image_retrieval','video_retrieval','webpage_reading'):
    payload=target.get('payload') or {}; query=str(payload.get('query') or '').strip()
    if query:
     action=str(payload.get('action') or target.get('action') or '').lower()
