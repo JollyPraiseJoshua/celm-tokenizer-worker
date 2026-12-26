@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import torch
 from tokenizers import Tokenizer
 from train_celm_neural_network import CELMTinyGPT
-from celm_prompt_format import build_controller_prompt
+from celm_prompt_format import build_answer_prompt, build_query_prompt
 
 EXPECTED_TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 EXPECTED_TOKENIZER_SHA256 = "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
@@ -266,20 +266,45 @@ class CELMChat:
             output.append(next_id)
         return self.tokenizer.decode(output[len(prefix):]).strip()
 
-    def decide(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    def decide_queries(self, question: str, evidence: list[dict[str, Any]]) -> str:
         compact = [
             " ".join(str(part) for part in (
                 item.get("kind", ""), item.get("id", ""), item.get("title", ""),
-                item.get("url", ""), item.get("image_url", ""),
-                item.get("content", "")[:150]
+                item.get("url", ""), item.get("content", "")[:180]
             ) if part)
             for item in evidence[-3:]
         ]
         evidence_text = " || ".join(compact) if compact else "none"
-        prompt = build_controller_prompt(
-            question, evidence_text, self.tokenizer, self.max_context - 2
-        )
-        return parse_model_action(self.generate(prompt, max_new_tokens=72))
+        prompt = build_query_prompt(question, evidence_text)
+        return self.generate(prompt, max_new_tokens=64).strip()
+
+    def generate_answer(self, question: str, evidence: list[dict[str, Any]]) -> str:
+        evidence_text = "\n".join(
+            f"[{item.get('id','')}] {item.get('title','')} {item.get('url','')} {item.get('content','')[:900]}"
+            for item in evidence[-6:]
+        ) or "No external evidence was retrieved."
+        prompt = build_answer_prompt(question, evidence_text)
+        return self.generate(prompt, max_new_tokens=120).strip()
+
+    @staticmethod
+    def parse_queries(raw: str) -> list[dict[str, str]]:
+        text = raw.strip()
+        if text.upper().startswith("NONE"):
+            return []
+        items = []
+        for line in text.splitlines():
+            line = line.strip().lstrip("-* ").strip()
+            if not line:
+                continue
+            if line.upper().startswith("INTERNAL:"):
+                query = line.split(":", 1)[1].strip()
+                if query: items.append({"action": "search_internal", "query": query})
+            elif line.upper().startswith("WEB:"):
+                query = line.split(":", 1)[1].strip()
+                if query: items.append({"action": "search_web", "query": query})
+        if not items and text:
+            raise ValueError("Query target must contain INTERNAL:, WEB:, or NONE.")
+        return items[:3]
 
 
 def answer(question: str, max_actions: int = 6) -> dict:
@@ -296,72 +321,54 @@ def answer(question: str, max_actions: int = 6) -> dict:
 
     for turn in range(max_actions):
         try:
-            decision = model.decide(question, evidence)
+            generated = model.decide_queries(question, evidence)
+            queries = model.parse_queries(generated)
         except Exception as exc:
             return {
-                "answer": "CELM could not safely determine its next research action. No sufficiency decision was substituted by retrieval code.",
-                "status": "controller_action_invalid",
+                "answer": "CELM could not produce a valid query-generation target.",
+                "status": "query_generation_invalid",
                 "controller_error": str(exc),
                 "actions_completed": action_log,
                 "citations": [],
-                "warning": "This checkpoint has not yet been instruction-tuned or validated for reliable structured control output.",
             }
 
-        kind = decision.get("action")
-        action_log.append({"turn": turn + 1, "neural_network_action": kind})
-
-        if kind == "answer":
-            answer_text = decision.get("answer")
-            if not isinstance(answer_text, str) or not answer_text.strip():
-                return {
-                    "answer": "CELM's controller selected answer but did not provide a valid answer.",
-                    "status": "invalid_model_answer",
-                    "actions_completed": action_log,
-                    "citations": [],
-                }
-            cited_ids = decision.get("citation_ids", [])
-            if not isinstance(cited_ids, list):
-                cited_ids = []
-            selected = [item for item in evidence if item["id"] in cited_ids]
+        if not queries:
+            answer_text = model.generate_answer(question, evidence)
+            if not answer_text:
+                return {"answer": "CELM generated an empty answer.", "status": "empty_answer",
+                        "actions_completed": action_log, "citations": []}
             citations = [{
                 "type": "internal" if item["kind"] == "internal" else "web",
                 "id": item["id"], "title": item["title"],
                 **({"url": item["url"]} if item.get("url") else {}),
-            } for item in selected]
+            } for item in evidence if item.get("kind") in ("internal", "web", "web_search_result")]
             return {
-                "answer": answer_text.strip(),
-                "status": "neural_network_judged_sufficient",
+                "answer": answer_text,
+                "status": "neural_network_generated_answer",
                 "actions_completed": action_log,
                 "citations": citations,
-                "warning": "Experimental checkpoint: controller decisions and generated answers are not yet validated for reliability.",
+                "warning": "Experimental fine-tuned checkpoint; verify generated claims against cited evidence.",
             }
 
-        if kind == "insufficient":
-            return {
-                "answer": "CELM determined that the retrieved information is not sufficient for a reliable answer. " + str(decision.get("reason") or ""),
-                "status": "neural_network_judged_insufficient",
-                "actions_completed": action_log,
-                "citations": [],
-            }
-
-        try:
-            new_items = retrieval.execute(decision)
-        except Exception as exc:
-            action_log[-1]["execution_error"] = str(exc)
-            evidence.append({
-                "kind": "executor_error", "id": "ERROR" + str(turn + 1),
-                "title": "Retrieval execution error", "content": str(exc)[:500],
-            })
-            continue
-
-        existing = {(item["kind"], item.get("id"), item.get("url")) for item in evidence}
-        for item in new_items:
-            key = (item["kind"], item.get("id"), item.get("url"))
-            if key not in existing:
-                item["id"] = "E" + str(len(evidence) + 1)
-                evidence.append(item)
-                existing.add(key)
-        action_log[-1]["results_returned"] = len(new_items)
+        for query_action in queries:
+            action_log.append({"turn": turn + 1, "neural_network_query_target": query_action})
+            try:
+                new_items = retrieval.execute({
+                    "action": query_action["action"],
+                    "query": query_action["query"],
+                    "queries": [query_action["query"]],
+                })
+            except Exception as exc:
+                action_log[-1]["execution_error"] = str(exc)
+                continue
+            existing = {(item["kind"], item.get("id"), item.get("url")) for item in evidence}
+            for item in new_items:
+                key = (item["kind"], item.get("id"), item.get("url"))
+                if key not in existing:
+                    item["id"] = "E" + str(len(evidence) + 1)
+                    evidence.append(item)
+                    existing.add(key)
+            action_log[-1]["results_returned"] = len(new_items)
 
     return {
         "answer": "CELM's neural network used its research-action limit without issuing a final answer. More evidence or another research cycle is required.",
