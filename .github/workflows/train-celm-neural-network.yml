@@ -1,7 +1,6 @@
 name: CELM first combined-corpus neural-network training
 
 on:
-  # Run when training code or its dependencies change; manual reruns remain available.
   push:
     paths:
       - "experiments/train_celm_neural_network.py"
@@ -44,8 +43,68 @@ jobs:
       - name: Test atomic checkpoint save and restore
         run: python -m unittest discover -s tests -p 'test_*.py' -v
 
+  storage-check:
+    # Verify the real private Storage API without starting or modifying model training.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out training code
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Supabase client
+        run: python -m pip install -r requirements-lm.txt
+      - name: Verify private checkpoint bucket and upload/download
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_CHECKPOINT_BUCKET: celm-training-checkpoints
+          TEST_OBJECT_PATH: healthchecks/github-actions-${{ github.run_id }}.txt
+        run: |
+          python - <<'PY'
+          import os
+          from supabase import create_client
+
+          url = os.environ.get("SUPABASE_URL", "").strip()
+          key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+          if not url or not key:
+              raise SystemExit("Required GitHub Actions secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are missing.")
+          client = create_client(url, key)
+          bucket = os.environ["CELM_CHECKPOINT_BUCKET"]
+          path = os.environ["TEST_OBJECT_PATH"]
+          expected = b"CELM private checkpoint storage health check"
+          try:
+              buckets = client.storage.list_buckets()
+              names = {
+                  item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+                  for item in (buckets or [])
+              }
+              if bucket not in names:
+                  client.storage.create_bucket(bucket, options={"public": False})
+                  print("Created the private CELM checkpoint bucket.")
+              else:
+                  print("Private CELM checkpoint bucket already exists.")
+              client.storage.from_(bucket).upload(
+                  path, expected,
+                  file_options={"upsert": "true", "content-type": "application/octet-stream"},
+              )
+              actual = client.storage.from_(bucket).download(path)
+              if actual != expected:
+                  raise RuntimeError("Storage upload/download verification returned different bytes.")
+              print("Private Storage upload and download verified.")
+          finally:
+              try:
+                  client.storage.from_(bucket).remove([path])
+                  print("Temporary health-check object removed.")
+              except Exception as cleanup_error:
+                  print("WARNING: temporary health-check object cleanup failed:", type(cleanup_error).__name__)
+          PY
+
   train:
     if: github.ref == 'refs/heads/main'
+    needs: [validate, storage-check]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -84,7 +143,7 @@ jobs:
           t = Tokenizer.from_file(p)
           report = json.load(open("tokenizer-artifact/training-report.json", encoding="utf-8"))
           assert t.get_vocab_size() == 32000, t.get_vocab_size()
-          assert len(t.to_str() and json.loads(t.to_str())["model"]["merges"]) == 31739
+          assert len(json.loads(t.to_str())["model"]["merges"]) == 31739
           assert report["tokenizer_version"] == "celm-byte-bpe-0.3"
           assert report["corpus_integrity"]["record_count"] == 187673
           assert report["corpus_integrity"]["character_count"] == 264259439
@@ -100,7 +159,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p neural-network-output
-          # Search recent completed runs on this branch for a saved recovery artifact.
           for run_id in $(gh run list --workflow train-celm-neural-network.yml --branch "$GITHUB_REF_NAME" --limit 10 --json databaseId --jq '.[].databaseId'); do
             if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name celm-training-recovery --dir neural-network-output 2>/dev/null; then
               if test -s neural-network-output/celm-resume-checkpoint.pt; then
