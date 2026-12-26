@@ -58,7 +58,7 @@ def fetch_rows():
   last_id=None
   dataset_rows=0
   while True:
-   params={'select':'id,dataset_id,text_content,review_status,quality_status','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','order':'id.asc','limit':str(PAGE_SIZE)}
+   params={'select':'id,dataset_id,text_content,review_status,quality_status,pretraining_split','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','pretraining_split':'eq.train','order':'id.asc','limit':str(PAGE_SIZE)}
    if last_id is not None:
     params['id']='gt.'+last_id
    url=base+'/rest/v1/training_examples?'+urlencode(params)
@@ -168,7 +168,7 @@ def main():
  if cfg.get('tokenizer_version')!=TOKEN_VERSION or cfg.get('tokenizer_sha256')!=TOKEN_SHA: raise RuntimeError('Base checkpoint/tokenizer mismatch')
  if tok.get_vocab_size()!=int(cfg['vocab_size']) or tok.token_to_id('<|pad|>')!=int(cfg['pad_token_id']) or tok.token_to_id('<|eos|>')!=int(cfg['eos_token_id']): raise RuntimeError('Tokenizer vocabulary/special token mismatch')
  rows=fetch_rows()
- if any(r.get('review_status')!='approved' or r.get('quality_status')!='passed' or r.get('dataset_id') not in DATASETS for r in rows): raise RuntimeError('Unapproved or unexpected row in training set')
+ if any(r.get('review_status')!='approved' or r.get('quality_status')!='passed' or r.get('pretraining_split')!='train' or r.get('dataset_id') not in DATASETS for r in rows): raise RuntimeError('Unapproved or unexpected row in training set')
  examples,counts,skipped=build_examples(rows,tok,int(cfg['sequence_length'])); random.Random(20261226).shuffle(examples)
  cut=int(len(examples)*.9); train,valid=examples[:cut],examples[cut:]
  if not train or not valid: raise RuntimeError('Insufficient examples for train/validation split')
