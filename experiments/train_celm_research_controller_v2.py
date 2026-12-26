@@ -98,7 +98,7 @@ def extract_cases(rows):
         scenario=norm(users[0]); question=norm(users[1]); decision=norm(m.group(1))
         if not scenario or not question or not decision: continue
         action=label_for(decision)
-        prompt=f"Q:{question[:180]}\nE:scenario: {scenario[:180]}\nNEXT:"
+        prompt=f"CELM|Q:{question[:220]}|E:scenario: {scenario[:420]}|JSON:"
         target=make_target(action,question,decision)
         cases.append((prompt,target,decision))
         category[action]+=1
