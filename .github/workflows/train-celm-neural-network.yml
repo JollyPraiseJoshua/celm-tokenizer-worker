@@ -178,7 +178,7 @@ jobs:
           CELM_EXPECTED_VOCAB_SIZE: "32000"
           CELM_SEQUENCE_LENGTH: "128"
           CELM_BATCH_SIZE: "16"
-          CELM_EPOCHS: "1"
+          CELM_EPOCHS: "2"
           CELM_RESUME: "true"
           CELM_REMOTE_CHECKPOINTS: "true"
           CELM_NN_OUTPUT_DIR: "neural-network-output"
