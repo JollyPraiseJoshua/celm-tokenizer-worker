@@ -291,7 +291,7 @@ def save_recovery_checkpoint(path, model, optimizer, *, epoch, step, global_step
     }
     progress_path = path.parent / "training-progress.json"
     progress_tmp = progress_path.with_suffix(".json.tmp")
-    progress_tmp.write_text(json.dumps(progress, indent=2) + "\\n", encoding="utf-8")
+    progress_tmp.write_text(json.dumps(progress, indent=2) + "\n", encoding="utf-8")
     os.replace(progress_tmp, progress_path)
     print(json.dumps({"event": "recovery_checkpoint_saved", **progress}), flush=True)
 
