@@ -33,7 +33,7 @@ async function isAuthorized(req: Request, base: string, secretKey: string): Prom
 
   // User calls authenticate with their Supabase Auth access token.
   const auth = req.headers.get("Authorization") ?? "";
-  const userJwt = auth.match(/^Bearer\\s+(.+)$/i)?.[1] ?? "";
+  const userJwt = auth.match(/^Bearer\s+(.+)$/i)?.[1] ?? "";
   if (!userJwt) return false;
 
   try {
