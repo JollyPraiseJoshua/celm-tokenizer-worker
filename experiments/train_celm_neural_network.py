@@ -260,6 +260,42 @@ def evaluate(model, loader, device):
     }
 
 
+def save_recovery_checkpoint(path, model, optimizer, *, epoch, step, global_step, loss_sum, steps, target_tokens, history, config):
+    """Atomically persist model, optimizer, RNG and exact loop position for resume."""
+    payload = {
+        "state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "config": config,
+        "epoch": epoch,
+        "step": step,
+        "global_step": global_step,
+        "loss_sum": loss_sum,
+        "steps": steps,
+        "target_tokens": target_tokens,
+        "history": history,
+        "torch_rng_state": torch.get_rng_state(),
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    torch.save(payload, temporary)
+    os.replace(temporary, path)
+    progress = {
+        "status": "in_progress",
+        "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+        "epoch": epoch,
+        "step_in_epoch": step,
+        "global_step": global_step,
+        "mean_batch_loss": loss_sum / max(steps, 1),
+        "target_tokens_seen_in_epoch": target_tokens,
+        "checkpoint": path.name,
+        "resume_supported": True,
+    }
+    progress_path = path.parent / "training-progress.json"
+    progress_tmp = progress_path.with_suffix(".json.tmp")
+    progress_tmp.write_text(json.dumps(progress, indent=2) + "\\n", encoding="utf-8")
+    os.replace(progress_tmp, progress_path)
+    print(json.dumps({"event": "recovery_checkpoint_saved", **progress}), flush=True)
+
+
 def main():
     if min(SEQ_LEN, BATCH_SIZE, EPOCHS) < 1:
         raise RuntimeError("Sequence length, batch size, and epochs must be positive.")
@@ -313,13 +349,49 @@ def main():
     history = []
     steps_per_epoch = len(train_loader)
     checkpoint = OUT / "celm-neural-network.pt"
+    recovery_checkpoint = OUT / "celm-resume-checkpoint.pt"
+    config = {
+        "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
+        "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
+        "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
+        "tokenizer_version": "celm-byte-bpe-0.3",
+        "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
+    }
     global_step = 0
-    for epoch in range(1, EPOCHS + 1):
+    start_epoch = 1
+    resume_step = 0
+    if os.getenv("CELM_RESUME", "true").lower() == "true" and recovery_checkpoint.is_file():
+        saved = torch.load(recovery_checkpoint, map_location="cpu", weights_only=False)
+        if saved.get("config") != config:
+            raise RuntimeError("Recovery checkpoint configuration/tokenizer does not match this training run.")
+        model.load_state_dict(saved["state_dict"])
+        optimizer.load_state_dict(saved["optimizer_state_dict"])
+        global_step = int(saved["global_step"])
+        start_epoch = int(saved["epoch"])
+        resume_step = int(saved["step"])
+        history = saved.get("history", [])
+        if saved.get("torch_rng_state") is not None:
+            torch.set_rng_state(saved["torch_rng_state"])
+        print(json.dumps({
+            "event": "resuming_training",
+            "epoch": start_epoch,
+            "step": resume_step,
+            "global_step": global_step,
+        }), flush=True)
+    for epoch in range(start_epoch, EPOCHS + 1):
         model.train()
-        loss_sum = 0.0
-        steps = 0
-        target_tokens = 0
+        if epoch == start_epoch and resume_step:
+            saved = torch.load(recovery_checkpoint, map_location="cpu", weights_only=False)
+            loss_sum = float(saved["loss_sum"])
+            steps = int(saved["steps"])
+            target_tokens = int(saved["target_tokens"])
+        else:
+            loss_sum = 0.0
+            steps = 0
+            target_tokens = 0
         for step, (x, y) in enumerate(train_loader, start=1):
+            if epoch == start_epoch and step <= resume_step:
+                continue
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad(set_to_none=True)
             logits = model(x)
@@ -344,20 +416,13 @@ def main():
                     "target_tokens_seen": target_tokens,
                     "corpus_records": train_audit["record_count"]
                 }), flush=True)
-            if global_step % 2000 == 0:
-                torch.save({
-                    "state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "config": {
-                        "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
-                        "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
-                        "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
-                        "tokenizer_version": "celm-byte-bpe-0.3",
-                        "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
-                    },
-                    "epoch": epoch, "global_step": global_step,
-                }, OUT / f"celm-checkpoint-step-{global_step}.pt")
-                print(f"Saved recovery checkpoint at global step {global_step:,}", flush=True)
+            if global_step % 200 == 0:
+                save_recovery_checkpoint(
+                    recovery_checkpoint, model, optimizer,
+                    epoch=epoch, step=step, global_step=global_step,
+                    loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
+                    history=history, config=config,
+                )
 
         epoch_report = {
             "epoch": epoch,
@@ -370,6 +435,12 @@ def main():
             },
         }
         history.append(epoch_report)
+        save_recovery_checkpoint(
+            recovery_checkpoint, model, optimizer,
+            epoch=epoch, step=steps_per_epoch, global_step=global_step,
+            loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
+            history=history, config=config,
+        )
         torch.save({
             "state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -428,6 +499,8 @@ def main():
         "supabase_data_modified": False,
         "checkpoint": checkpoint.name,
     }
+    report["status"] = "completed"
+    report["recovery_checkpoint"] = recovery_checkpoint.name
     (OUT / "training-report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
