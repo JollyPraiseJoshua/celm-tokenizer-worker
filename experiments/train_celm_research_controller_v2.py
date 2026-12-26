@@ -45,10 +45,19 @@ def build_examples(rows,tok,seq):
   if cat=='answer_from_sufficient_context':
    ev=state.get('evidence') or []; evidence=' '.join(str(x.get('content','')) for x in ev if isinstance(x,dict))
    answer=str(target.get('supported_claim') or '').strip()
-   if answer: mode='answer'; target_text=answer
+   if answer:
+    mode='answer'; target_text=answer
+    # Teach the query task to stop when supplied evidence already supports an answer.
+    qprompt=build_query_prompt(question,evidence); qids=tok.encode(qprompt).ids; qtarget=tok.encode('NONE').ids+[eos]
+    if len(qtarget)<seq:
+     qids=qids[-(seq-len(qtarget)):]; qrow=qids+qtarget; qlabels=[IGNORE]*len(qids)+qtarget; qpad=seq-len(qrow)
+     examples.append((qrow+[pad]*qpad,qlabels+[IGNORE]*qpad)); counts['query']+=1
   elif cat in ('query_refinement','web_search_execution','image_retrieval','video_retrieval','webpage_reading'):
    payload=target.get('payload') or {}; query=str(payload.get('query') or '').strip()
-   if query: mode='query'; target_text=query
+   if query:
+    action=str(payload.get('action') or target.get('action') or '').lower()
+    prefix='INTERNAL: ' if action=='search_internal' or cat=='internal_corpus_first' else 'WEB: '
+    mode='query'; target_text=prefix+query
   if mode is None: skipped['no_usable_target']+=1; continue
   sig=hashlib.sha256((mode+'|'+question+'|'+target_text).encode()).hexdigest()
   if sig in seen: continue
