@@ -378,6 +378,9 @@ def main():
             "step": resume_step,
             "global_step": global_step,
         }), flush=True)
+    if resume_step >= steps_per_epoch:
+        start_epoch += 1
+        resume_step = 0
     for epoch in range(start_epoch, EPOCHS + 1):
         model.train()
         if epoch == start_epoch and resume_step:
