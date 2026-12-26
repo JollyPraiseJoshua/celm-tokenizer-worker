@@ -279,31 +279,107 @@ def ensure_checkpoint_bucket(client) -> None:
     except Exception as exc:
         raise RuntimeError(f"Could not verify/create private checkpoint bucket: {exc}") from exc
 
+# Keep every Storage object comfortably below the smallest common project upload
+# caps. The manifest is published last, so readers never assemble a partial save.
+CHECKPOINT_CHUNK_BYTES = 8 * 1024 * 1024
+CHECKPOINT_MANIFEST = CHECKPOINT_OBJECT + ".manifest.json"
+
+
+def _is_storage_not_found(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "not found" in message or ("object" in message and "exist" in message)
+
+
 def restore_remote_checkpoint(client, local_path: Path) -> None:
-    """Restore the latest durable checkpoint from private Supabase Storage."""
+    """Restore and verify a checkpoint published as independently sized objects."""
+    bucket = client.storage.from_(CHECKPOINT_BUCKET)
     try:
-        payload = client.storage.from_(CHECKPOINT_BUCKET).download(CHECKPOINT_OBJECT)
+        manifest_bytes = bucket.download(CHECKPOINT_MANIFEST)
     except Exception as exc:
-        message = str(exc).lower()
-        if "not found" in message or ("object" in message and "exist" in message):
-            print("No remote CELM recovery checkpoint found; starting a fresh run.", flush=True)
+        if _is_storage_not_found(exc):
+            # Backward compatibility with checkpoints written by the original code.
+            try:
+                payload = bucket.download(CHECKPOINT_OBJECT)
+            except Exception as legacy_exc:
+                if _is_storage_not_found(legacy_exc):
+                    print("No remote CELM recovery checkpoint found; starting a fresh run.", flush=True)
+                    return
+                raise RuntimeError(f"Could not download legacy CELM recovery checkpoint: {legacy_exc}") from legacy_exc
+            temporary = local_path.with_suffix(local_path.suffix + ".download")
+            temporary.write_bytes(payload)
+            os.replace(temporary, local_path)
+            print(f"Restored legacy CELM recovery checkpoint ({len(payload):,} bytes).", flush=True)
             return
-        raise RuntimeError(f"Could not download CELM recovery checkpoint: {exc}") from exc
+        raise RuntimeError(f"Could not download CELM checkpoint manifest: {exc}") from exc
+
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        if manifest.get("format") != "celm-checkpoint-chunks-v1":
+            raise ValueError("unsupported checkpoint manifest format")
+        parts = manifest.get("parts")
+        if not isinstance(parts, list) or not parts:
+            raise ValueError("checkpoint manifest has no parts")
+        assembled = bytearray()
+        for part in parts:
+            name = part["name"]
+            data = bucket.download(name)
+            if len(data) != part["size"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
+                raise ValueError(f"checkpoint chunk failed integrity verification: {name}")
+            assembled.extend(data)
+        payload = bytes(assembled)
+        if len(payload) != manifest["total_size"]:
+            raise ValueError("assembled checkpoint size does not match manifest")
+        if hashlib.sha256(payload).hexdigest() != manifest["sha256"]:
+            raise ValueError("assembled checkpoint SHA-256 does not match manifest")
+    except Exception as exc:
+        raise RuntimeError(f"Could not restore verified CELM checkpoint: {exc}") from exc
+
     temporary = local_path.with_suffix(local_path.suffix + ".download")
     temporary.write_bytes(payload)
     os.replace(temporary, local_path)
-    print(f"Restored durable CELM checkpoint from private storage ({len(payload):,} bytes).", flush=True)
+    print(f"Restored verified CELM recovery checkpoint ({len(payload):,} bytes in {len(parts)} chunks).", flush=True)
+
 
 def persist_remote_checkpoint(client, local_path: Path) -> None:
-    """Upload the atomic local checkpoint to private Supabase Storage."""
+    """Upload checkpoint chunks, verify each, then atomically publish their manifest."""
     try:
-        client.storage.from_(CHECKPOINT_BUCKET).upload(
-            CHECKPOINT_OBJECT, local_path.read_bytes(),
-            file_options={"upsert": "true", "content-type": "application/octet-stream"},
+        payload = local_path.read_bytes()
+        bucket = client.storage.from_(CHECKPOINT_BUCKET)
+        parts = []
+        for index, start in enumerate(range(0, len(payload), CHECKPOINT_CHUNK_BYTES)):
+            chunk = payload[start:start + CHECKPOINT_CHUNK_BYTES]
+            name = f"{CHECKPOINT_OBJECT}.part-{index:05d}"
+            bucket.upload(
+                name, chunk,
+                file_options={"upsert": "true", "content-type": "application/octet-stream"},
+            )
+            stored = bucket.download(name)
+            digest = hashlib.sha256(chunk).hexdigest()
+            if stored != chunk:
+                raise RuntimeError(f"Storage verification failed for checkpoint chunk {index}.")
+            parts.append({"name": name, "size": len(chunk), "sha256": digest})
+            print(f"Verified remote checkpoint chunk {index + 1} ({len(chunk):,} bytes).", flush=True)
+
+        manifest = {
+            "format": "celm-checkpoint-chunks-v1",
+            "total_size": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "chunk_size": CHECKPOINT_CHUNK_BYTES,
+            "parts": parts,
+            "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        bucket.upload(
+            CHECKPOINT_MANIFEST,
+            json.dumps(manifest, separators=(",", ":")).encode("utf-8"),
+            file_options={"upsert": "true", "content-type": "application/json"},
         )
+        # Read back the commit marker: its presence means every listed chunk was verified.
+        stored_manifest = json.loads(bucket.download(CHECKPOINT_MANIFEST).decode("utf-8"))
+        if stored_manifest != manifest:
+            raise RuntimeError("Remote checkpoint manifest read-back did not match.")
     except Exception as exc:
-        raise RuntimeError(f"Could not persist CELM recovery checkpoint to private storage: {exc}") from exc
-    print("Durable CELM recovery checkpoint uploaded to private storage.", flush=True)
+        raise RuntimeError(f"Could not persist verified CELM recovery checkpoint to private storage: {exc}") from exc
+    print(f"Durable CELM recovery checkpoint uploaded and verified ({len(parts)} chunks, {len(payload):,} bytes).", flush=True)
 
 def save_recovery_checkpoint(path, model, optimizer, *, epoch, step, global_step, loss_sum, steps, target_tokens, history, config):
     """Atomically persist model, optimizer, RNG and exact loop position for resume."""
@@ -551,7 +627,7 @@ def main():
         "training_split_composition": original_split_counts,
         "training_windows": len(train_data),
         "training_token_count_including_eos": train_data.token_count,
-        "checkpoint_interval_steps": 2000,
+        "checkpoint_interval_steps": 200,
         "epoch_history": history,
         "held_out_evaluation_set_used": False,
         "held_out_evaluation_records_reserved": 101,
