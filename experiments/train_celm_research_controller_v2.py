@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fine-tune CELM on shared A: and QUERIES: targets using the same base weights."""
 from __future__ import annotations
-import hashlib,json,os,random
+import hashlib,json,os,random,time,urllib.error
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request,urlopen
@@ -20,18 +20,69 @@ def need(k):
  v=os.getenv(k,'').strip()
  if not v: raise RuntimeError('Missing '+k)
  return v
+EXPECTED_ROWS_PER_DATASET = 50200
+PAGE_SIZE = 250
+TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+
+def fetch_page(url, headers, offset, dataset_id):
+ last_error = None
+ for attempt in range(7):
+  req = Request(url, headers=headers)
+  try:
+   with urlopen(req, timeout=90) as response:
+    raw = response.read()
+    content_range = response.headers.get('Content-Range', '')
+   page = json.loads(raw.decode('utf-8'))
+   if not isinstance(page, list):
+    raise RuntimeError('Supabase page was not a JSON list')
+   return page, content_range
+  except urllib.error.HTTPError as exc:
+   detail = exc.read().decode('utf-8', errors='replace')[:300]
+   last_error = RuntimeError(f'Supabase HTTP {exc.code} for dataset {dataset_id} offset {offset}: {detail}')
+   if exc.code not in TRANSIENT_HTTP:
+    raise last_error from exc
+  except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
+   last_error = exc
+  if attempt < 6:
+   delay = min(60, 2 ** attempt)
+   print(f'Retrying dataset {dataset_id} offset {offset} in {delay}s (attempt {attempt + 2}/7): {last_error}', flush=True)
+   time.sleep(delay)
+ raise RuntimeError(f'Could not fetch dataset {dataset_id} offset {offset} after retries: {last_error}')
+
 def fetch_rows():
- base=need('SUPABASE_URL').rstrip('/'); key=need('SUPABASE_SERVICE_ROLE_KEY'); all_rows=[]
+ base=need('SUPABASE_URL').rstrip('/')
+ key=need('SUPABASE_SERVICE_ROLE_KEY')
+ all_rows=[]
+ seen_ids=set()
  for ds in DATASETS:
   offset=0
+  dataset_rows=0
   while True:
-   params={'select':'id,dataset_id,text_content,review_status,quality_status','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','order':'id.asc','limit':'1000','offset':str(offset)}
-   req=Request(base+'/rest/v1/training_examples?'+urlencode(params),headers={'apikey':key,'Authorization':'Bearer '+key,'Accept-Profile':'celm','Accept':'application/json'})
-   with urlopen(req,timeout=60) as response: page=json.loads(response.read().decode())
-   if not isinstance(page,list): raise RuntimeError('Supabase page was not a list')
-   all_rows.extend(page); offset+=len(page); print('Fetched',len(all_rows),'approved rows',flush=True)
-   if len(page)<1000: break
+   params={'select':'id,dataset_id,text_content,review_status,quality_status','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','order':'id.asc','limit':str(PAGE_SIZE),'offset':str(offset)}
+   url=base+'/rest/v1/training_examples?'+urlencode(params)
+   headers={'apikey':key,'Authorization':'Bearer '+key,'Accept-Profile':'celm','Accept':'application/json','Prefer':'count=exact'}
+   page, content_range=fetch_page(url,headers,offset,ds)
+   if not page:
+    break
+   for row in page:
+    row_id=str(row.get('id') or '')
+    if not row_id:
+     raise RuntimeError(f'Dataset {ds} returned a row without an id at offset {offset}')
+    if row_id in seen_ids:
+     raise RuntimeError(f'Duplicate training row id encountered: {row_id}')
+    if row.get('dataset_id') != ds:
+     raise RuntimeError(f'Unexpected dataset_id {row.get("dataset_id")} while fetching {ds}')
+    seen_ids.add(row_id)
+   all_rows.extend(page)
+   dataset_rows += len(page)
+   offset += len(page)
+   print(f'Dataset {ds}: fetched {dataset_rows}/{EXPECTED_ROWS_PER_DATASET}; Content-Range={content_range or "not supplied"}',flush=True)
+   if len(page)<PAGE_SIZE:
+    break
+  if dataset_rows != EXPECTED_ROWS_PER_DATASET:
+   raise RuntimeError(f'Incomplete dataset {ds}: fetched {dataset_rows}, expected {EXPECTED_ROWS_PER_DATASET}. Training is blocked.')
  return all_rows
+
 def build_examples(rows,tok,seq):
  examples=[]; counts={'answer':0,'query':0}; skipped={'malformed':0,'no_usable_target':0,'overlength':0}; seen=set()
  eos=tok.token_to_id('<|eos|>'); pad=tok.token_to_id('<|pad|>')
@@ -102,6 +153,6 @@ def main():
   val=evaluate(model,vl); rec={'epoch':epoch,'mean_train_loss':total/max(steps,1),'validation':val}; history.append(rec); print(json.dumps(rec),flush=True)
  OUT.mkdir(exist_ok=True); dest=OUT/'celm-two-format-finetuned.pt'
  torch.save({'state_dict':model.state_dict(),'config':cfg,'training_mode':'shared_A_and_QUERIES_supervised_finetuning','tokenizer_version':TOKEN_VERSION,'tokenizer_sha256':TOKEN_SHA,'source_dataset_ids':list(DATASETS),'target_formats':['CELM|Q:...|E:...|A:','CELM|Q:...|E:...|QUERIES:'],'base_checkpoint_preserved':True,'held_out_evaluation_records_used':0},dest)
- report={'status':'completed','approved_rows_fetched':len(rows),'usable_examples':len(examples),'format_counts':counts,'skipped':skipped,'train_examples':len(train),'validation_examples':len(valid),'epochs':EPOCHS,'initial_validation':initial,'history':history,'checkpoint':str(dest),'base_checkpoint_preserved':True,'held_out_evaluation_records_used':0}
+ report={'status':'completed','approved_rows_fetched':len(rows),'expected_approved_rows':EXPECTED_ROWS_PER_DATASET*len(DATASETS),'usable_examples':len(examples),'format_counts':counts,'skipped':skipped,'train_examples':len(train),'validation_examples':len(valid),'epochs':EPOCHS,'initial_validation':initial,'history':history,'checkpoint':str(dest),'base_checkpoint_preserved':True,'held_out_evaluation_records_used':0}
  (OUT/'training-report.json').write_text(json.dumps(report,indent=2)+'\\n'); print(json.dumps(report,indent=2),flush=True)
 if __name__=='__main__': main()
