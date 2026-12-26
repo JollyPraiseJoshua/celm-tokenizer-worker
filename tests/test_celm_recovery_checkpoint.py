@@ -5,7 +5,10 @@ from pathlib import Path
 
 import torch
 
-from experiments.train_celm_neural_network import (\n    CHECKPOINT_CHUNK_BYTES, persist_remote_checkpoint, restore_remote_checkpoint,\n    save_recovery_checkpoint,\n)
+from experiments.train_celm_neural_network import (
+    CHECKPOINT_CHUNK_BYTES, persist_remote_checkpoint, restore_remote_checkpoint,
+    save_recovery_checkpoint,
+)
 
 
 class RecoveryCheckpointTests(unittest.TestCase):
