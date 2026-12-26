@@ -3,9 +3,12 @@
 from __future__ import annotations
 import json
 import os
+import sys
 import urllib.request
 import urllib.error
 from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from inference.celm_chat import CELMChat
 
 OUT = Path("celm-live-internet-retrieval-report.json")
