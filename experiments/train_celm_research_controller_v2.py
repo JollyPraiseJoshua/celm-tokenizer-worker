@@ -103,11 +103,34 @@ def build_examples(rows,tok,seq):
     if len(qtarget)<seq:
      qids=qids[-(seq-len(qtarget)):]; qrow=qids+qtarget; qlabels=[IGNORE]*len(qids)+qtarget; qpad=seq-len(qrow)
      examples.append((qrow+[pad]*qpad,qlabels+[IGNORE]*qpad)); counts['query']+=1
-  elif cat in ('internal_corpus_first','query_refinement','web_search_execution','image_retrieval','video_retrieval','webpage_reading'):
-   payload=target.get('payload') or {}; query=str(payload.get('query') or '').strip()
-   if query:
-    action=str(payload.get('action') or target.get('action') or '').lower()
-    prefix='INTERNAL: ' if action=='search_internal' or cat=='internal_corpus_first' else 'WEB: '
+  else:
+   ev=state.get('evidence') or []
+   evidence=' '.join(str(x.get('content','')) for x in ev if isinstance(x,dict))
+   payload=target.get('payload') or {}
+   action=str(payload.get('action') or target.get('action') or '').lower()
+   category_prefix={
+    'internal_corpus_first':'INTERNAL: ',
+    'query_refinement':'WEB: ',
+    'web_search_execution':'WEB: ',
+    'current_or_external_web':'WEB: ',
+    'image_retrieval':'IMAGE: ',
+    'video_retrieval':'VIDEO: ',
+    'webpage_reading':'READ: ',
+    'read_candidate_webpage':'READ: ',
+   }
+   action_prefix={
+    'search_internal':'INTERNAL: ',
+    'search_web':'WEB: ',
+    'search_images':'IMAGE: ',
+    'search_videos':'VIDEO: ',
+    'read_webpage':'READ: ',
+   }
+   prefix=action_prefix.get(action) or category_prefix.get(cat)
+   query_value=payload.get('url') if prefix=='READ: ' else payload.get('query')
+   if query_value is None and prefix=='READ: ':
+    query_value=payload.get('query')
+   query=str(query_value or '').strip()
+   if prefix and len(query)>=2:
     mode='query'; target_text=prefix+query
   if mode is None: skipped['no_usable_target']+=1; continue
   sig=hashlib.sha256((mode+'|'+question+'|'+target_text).encode()).hexdigest()
