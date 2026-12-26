@@ -84,8 +84,10 @@ class RetrievalClient:
         return result
 
     def execute(self, action: dict[str, Any]) -> list[dict[str, Any]]:
+        """Execute only retrieval actions implemented by the deployed Edge Function."""
         kind = action["action"]
         returned: list[dict[str, Any]] = []
+
         if kind == "search_internal":
             queries = action.get("queries", [])
             if isinstance(queries, str):
@@ -105,23 +107,63 @@ class RetrievalClient:
                     })
             return returned
 
-        if kind == "search_web":
+        if kind in {"search_web", "search_images", "search_videos"}:
             query = action.get("query")
             if not isinstance(query, str) or len(query.strip()) < 2:
-                raise ValueError("search_web requires a specific query.")
-            result = self.call({"action": "search_web", "query": query.strip()})
-            for index, item in enumerate(result.get("results", [])[:8], start=1):
-                url = item.get("url") or item.get("link") or item.get("source_url")
-                if isinstance(url, dict):
-                    url = url.get("uri")
+                raise ValueError(f"{kind} requires a specific query.")
+            result = self.call({"action": kind, "query": query.strip()})
+
+            if kind == "search_web":
+                for index, item in enumerate(result.get("results", [])[:8], start=1):
+                    url = item.get("url") or item.get("link") or item.get("source_url")
+                    if isinstance(url, dict):
+                        url = url.get("uri")
+                    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                        continue
+                    returned.append({
+                        "kind": "web_search_result",
+                        "id": f"WEB{index}",
+                        "title": str(item.get("title") or "Search result")[:250],
+                        "url": url,
+                        "content": str(item.get("snippet") or item.get("description") or "")[:1000],
+                    })
+                return returned
+
+            if kind == "search_images":
+                for index, item in enumerate(result.get("images", [])[:12], start=1):
+                    if not isinstance(item, dict):
+                        continue
+                    image_url = item.get("url") or item.get("image_url")
+                    source_url = item.get("source_url") or item.get("page_url") or item.get("source")
+                    if not isinstance(image_url, str) or not image_url.startswith(("https://", "http://")):
+                        continue
+                    if isinstance(source_url, str) and not source_url.startswith(("https://", "http://")):
+                        source_url = None
+                    returned.append({
+                        "kind": "image",
+                        "id": f"IMG{index}",
+                        "title": str(item.get("description") or item.get("title") or "Retrieved image")[:250],
+                        **({"url": source_url} if source_url else {}),
+                        "image_url": image_url,
+                        "content": str(item.get("description") or item.get("title") or "")[:800],
+                    })
+                return returned
+
+            for index, item in enumerate(result.get("videos", [])[:10], start=1):
+                if not isinstance(item, dict):
+                    continue
+                url = item.get("url")
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")):
                     continue
                 returned.append({
-                    "kind": "web_search_result",
-                    "id": f"WEB{index}",
-                    "title": str(item.get("title") or "Search result")[:250],
+                    "kind": "video",
+                    "id": f"VID{index}",
+                    "title": str(item.get("title") or "Retrieved video")[:250],
                     "url": url,
-                    "content": str(item.get("snippet") or item.get("description") or "")[:1000],
+                    "content": str(item.get("description") or "")[:900],
+                    "platform": str(item.get("platform") or ""),
+                    "thumbnail_url": str(item.get("thumbnail_url") or ""),
+                    "source": str(item.get("source") or ""),
                 })
             return returned
 
@@ -226,7 +268,11 @@ class CELMChat:
 
     def decide(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
         compact = [
-            f"{item['kind']} {item['title']}: {item['content'][:180]}"
+            " ".join(str(part) for part in (
+                item.get("kind", ""), item.get("id", ""), item.get("title", ""),
+                item.get("url", ""), item.get("image_url", ""),
+                item.get("content", "")[:150]
+            ) if part)
             for item in evidence[-3:]
         ]
         evidence_text = " || ".join(compact) if compact else "none"
