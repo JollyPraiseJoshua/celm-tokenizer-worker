@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Train an isolated CELM retrieval controller from verified approved control records."""
 from __future__ import annotations
-import hashlib, json, os, random, re, unicodedata\nfrom urllib.parse import urlencode\nfrom urllib.request import Request, urlopen
+import hashlib
+import json
+import os
+import random
+import re
+import unicodedata
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 from collections import Counter
 from pathlib import Path
 import torch
 from torch.utils.data import Dataset, DataLoader
 from tokenizers import Tokenizer
-from supabase import create_client
 import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"experiments"))
@@ -22,6 +28,8 @@ EPOCHS=int(os.getenv("CELM_CONTROLLER_EPOCHS","8"))
 BATCH=int(os.getenv("CELM_CONTROLLER_BATCH_SIZE","8"))
 LR=float(os.getenv("CELM_CONTROLLER_LR","0.00002"))
 IGNORE=-100
+EXPECTED_TOKENIZER_VERSION="celm-byte-bpe-0.3"
+EXPECTED_TOKENIZER_SHA256="580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
 
 def need(k):
     v=os.getenv(k,"").strip()
@@ -129,9 +137,18 @@ def evaluate(model,loader):
 def main():
     if not BASE.is_file() or not TOKENIZER.is_file(): raise RuntimeError("Base checkpoint or matching tokenizer is missing.")
     torch.set_num_threads(2); random.seed(SEED); torch.manual_seed(SEED)
+    tokenizer_bytes=TOKENIZER.read_bytes()
+    tokenizer_sha256=hashlib.sha256(tokenizer_bytes).hexdigest()
+    if tokenizer_sha256 != EXPECTED_TOKENIZER_SHA256:
+        raise RuntimeError(f"Tokenizer SHA-256 mismatch: {tokenizer_sha256}")
     tok=Tokenizer.from_file(str(TOKENIZER))
     ck=torch.load(BASE,map_location="cpu",weights_only=True); cfg=ck["config"]
-    if cfg.get("tokenizer_version")!="celm-byte-bpe-0.2": raise RuntimeError("Base checkpoint/tokenizer version mismatch.")
+    if cfg.get("tokenizer_version") != EXPECTED_TOKENIZER_VERSION:
+        raise RuntimeError(f"Base checkpoint expects {cfg.get('tokenizer_version')!r}, not {EXPECTED_TOKENIZER_VERSION!r}.")
+    if cfg.get("tokenizer_sha256") != EXPECTED_TOKENIZER_SHA256:
+        raise RuntimeError("Base checkpoint does not identify the approved v0.3 tokenizer SHA-256.")
+    if tok.token_to_id("<|pad|>") != int(cfg["pad_token_id"]) or tok.token_to_id("<|eos|>") != int(cfg["eos_token_id"]):
+        raise RuntimeError("Tokenizer special-token IDs do not match the base checkpoint.")
     if tok.get_vocab_size()!=int(cfg["vocab_size"]): raise RuntimeError("Tokenizer vocabulary does not match base checkpoint.")
     rows=fetch_approved_decisions(need("SUPABASE_URL"),need("SUPABASE_SERVICE_ROLE_KEY"))
     if len(rows)!=500: raise RuntimeError(f"Expected 500 approved decision records, found {len(rows)}.")
@@ -161,7 +178,7 @@ def main():
     OUT.mkdir(exist_ok=True)
     checkpoint=OUT/"celm-research-controller-v2.pt"
     torch.save({"state_dict":model.state_dict(),"config":cfg,"training_mode":"retrieval_control_sft_v2",
-      "base_checkpoint_run":"49544144794","tokenizer_run":"49538021240","source_dataset_id":DATASET_ID},checkpoint)
+      "base_checkpoint_run":"51879212103","tokenizer_run":"51797432376","source_dataset_id":DATASET_ID},checkpoint)
     report={"experiment":"CELM retrieval controller SFT v2","status":"completed","source_dataset_id":DATASET_ID,
       "approved_quality_passed_records_fetched":len(rows),"parsed_decision_examples":len(cases),
       "excluded_prose_only_records_from_15000_dataset":14500,"action_label_counts":action_counts,
@@ -169,6 +186,7 @@ def main():
       "batch_size":BATCH,"learning_rate":LR,"initial_validation":initial,"history":history,
       "held_out_evaluation_dataset_queried":False,"held_out_evaluation_records_used":0,
       "production_checkpoint_modified":False,"supabase_modified":False,"checkpoint":checkpoint.name,
+      "tokenizer_version":EXPECTED_TOKENIZER_VERSION,"tokenizer_sha256":EXPECTED_TOKENIZER_SHA256,
       "limitations":["The 14500 policy-prose records were not treated as executable action labels.",
         "The 500 structured decision records were mapped to supported controller actions by a documented training-time label mapping.",
         "This is a small controller pilot; passing token loss does not establish retrieval competence.",
