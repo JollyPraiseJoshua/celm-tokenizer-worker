@@ -46,13 +46,6 @@ jobs:
           mkdir -p tokenizer-artifact
           gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
-      - name: Fine-tune the shared CELM network on answer and query-generation targets
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_FORMAT_EPOCHS: "3"
-          CELM_FORMAT_BATCH_SIZE: "8"
-        run: python experiments/train_celm_research_controller_v2.py
       - name: Verify Python syntax and shared target formats
         run: |
           python -m compileall -q experiments inference
@@ -62,6 +55,13 @@ jobs:
           assert build_query_prompt("question", "evidence").endswith("|QUERIES:")
           print("Shared A: and QUERIES: prompt formats verified.")
           PY
+      - name: Fine-tune the shared CELM network on answer and query-generation targets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_FORMAT_EPOCHS: "3"
+          CELM_FORMAT_BATCH_SIZE: "8"
+        run: python experiments/train_celm_research_controller_v2.py
       - name: Upload two-format CELM checkpoint and training report
         if: always()
         uses: actions/upload-artifact@v4
