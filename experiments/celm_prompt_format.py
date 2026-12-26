@@ -5,7 +5,10 @@ def _compact(value: str, limit: int) -> str:
     return " ".join(str(value).split())[:limit]
 
 def build_answer_prompt(question: str, evidence: str = "") -> str:
-    return "CELM|Q:" + _compact(question,220) + "|E:" + _compact(evidence,420) + "|A:"
+    q = _compact(question, 220)
+    e = _compact(evidence, 420)
+    context = (" Evidence: " + e) if e else ""
+    return "CELM|Q:" + q + context + "|A:"
 
 def build_query_prompt(question: str, evidence: str = "") -> str:
     return "CELM|Q:" + _compact(question,220) + "|E:" + _compact(evidence,420) + "|QUERIES:"
