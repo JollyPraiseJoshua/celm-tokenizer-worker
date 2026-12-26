@@ -260,6 +260,87 @@ def evaluate(model, loader, device):
     }
 
 
+CHECKPOINT_BUCKET = os.getenv("CELM_CHECKPOINT_BUCKET", "celm-training-checkpoints")
+CHECKPOINT_OBJECT = os.getenv("CELM_CHECKPOINT_OBJECT", "first-combined-corpus/latest.pt")
+
+def ensure_checkpoint_bucket(client) -> None:
+    """Create a private checkpoint bucket when it does not yet exist."""
+    try:
+        buckets = client.storage.list_buckets()
+        names = {
+            item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+            for item in (buckets or [])
+        }
+        if CHECKPOINT_BUCKET not in names:
+            client.storage.create_bucket(CHECKPOINT_BUCKET, options={"public": False})
+            print(f"Created private Supabase Storage bucket: {CHECKPOINT_BUCKET}", flush=True)
+        else:
+            print(f"Using existing private checkpoint bucket: {CHECKPOINT_BUCKET}", flush=True)
+    except Exception as exc:
+        raise RuntimeError(f"Could not verify/create private checkpoint bucket: {exc}") from exc
+
+def restore_remote_checkpoint(client, local_path: Path) -> None:
+    """Restore the latest durable checkpoint from private Supabase Storage."""
+    try:
+        payload = client.storage.from_(CHECKPOINT_BUCKET).download(CHECKPOINT_OBJECT)
+    except Exception as exc:
+        message = str(exc).lower()
+        if "not found" in message or ("object" in message and "exist" in message):
+            print("No remote CELM recovery checkpoint found; starting a fresh run.", flush=True)
+            return
+        raise RuntimeError(f"Could not download CELM recovery checkpoint: {exc}") from exc
+    temporary = local_path.with_suffix(local_path.suffix + ".download")
+    temporary.write_bytes(payload)
+    os.replace(temporary, local_path)
+    print(f"Restored durable CELM checkpoint from private storage ({len(payload):,} bytes).", flush=True)
+
+def persist_remote_checkpoint(client, local_path: Path) -> None:
+    """Upload the atomic local checkpoint to private Supabase Storage."""
+    try:
+        client.storage.from_(CHECKPOINT_BUCKET).upload(
+            CHECKPOINT_OBJECT, local_path.read_bytes(),
+            file_options={"upsert": "true", "content-type": "application/octet-stream"},
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Could not persist CELM recovery checkpoint to private storage: {exc}") from exc
+    print("Durable CELM recovery checkpoint uploaded to private storage.", flush=True)
+
+def save_recovery_checkpoint(path, model, optimizer, *, epoch, step, global_step, loss_sum, steps, target_tokens, history, config):
+    """Atomically persist model, optimizer, RNG and exact loop position for resume."""
+    payload = {
+        "state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "config": config,
+        "epoch": epoch,
+        "step": step,
+        "global_step": global_step,
+        "loss_sum": loss_sum,
+        "steps": steps,
+        "target_tokens": target_tokens,
+        "history": history,
+        "torch_rng_state": torch.get_rng_state(),
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    torch.save(payload, temporary)
+    os.replace(temporary, path)
+    progress = {
+        "status": "in_progress",
+        "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+        "epoch": epoch,
+        "step_in_epoch": step,
+        "global_step": global_step,
+        "mean_batch_loss": loss_sum / max(steps, 1),
+        "target_tokens_seen_in_epoch": target_tokens,
+        "checkpoint": path.name,
+        "resume_supported": True,
+    }
+    progress_path = path.parent / "training-progress.json"
+    progress_tmp = progress_path.with_suffix(".json.tmp")
+    progress_tmp.write_text(json.dumps(progress, indent=2) + "\n", encoding="utf-8")
+    os.replace(progress_tmp, progress_path)
+    print(json.dumps({"event": "recovery_checkpoint_saved", **progress}), flush=True)
+
+
 def main():
     if min(SEQ_LEN, BATCH_SIZE, EPOCHS) < 1:
         raise RuntimeError("Sequence length, batch size, and epochs must be positive.")
@@ -286,6 +367,8 @@ def main():
         raise RuntimeError("Tokenizer PAD/EOS special tokens are missing or invalid.")
 
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
+    if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+        ensure_checkpoint_bucket(client)
     train_rows = fetch_view(client, TRAIN_VIEW)
     additional_train_rows = fetch_view(client, ADDITIONAL_TRAIN_VIEW)
     all_training_rows = train_rows + additional_train_rows
@@ -313,13 +396,57 @@ def main():
     history = []
     steps_per_epoch = len(train_loader)
     checkpoint = OUT / "celm-neural-network.pt"
+    recovery_checkpoint = OUT / "celm-resume-checkpoint.pt"
+    if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+        restore_remote_checkpoint(client, recovery_checkpoint)
+    config = {
+        "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
+        "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
+        "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
+        "tokenizer_version": "celm-byte-bpe-0.3",
+        "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
+        "corpus_record_count": train_audit["record_count"],
+        "corpus_character_count": train_audit["character_count"],
+        "corpus_sha256": hashlib.sha256("".join(sorted(train_hashes)).encode("ascii")).hexdigest(),
+    }
     global_step = 0
-    for epoch in range(1, EPOCHS + 1):
+    start_epoch = 1
+    resume_step = 0
+    if os.getenv("CELM_RESUME", "true").lower() == "true" and recovery_checkpoint.is_file():
+        saved = torch.load(recovery_checkpoint, map_location="cpu", weights_only=False)
+        if saved.get("config") != config:
+            raise RuntimeError("Recovery checkpoint configuration/tokenizer does not match this training run.")
+        model.load_state_dict(saved["state_dict"])
+        optimizer.load_state_dict(saved["optimizer_state_dict"])
+        global_step = int(saved["global_step"])
+        start_epoch = int(saved["epoch"])
+        resume_step = int(saved["step"])
+        history = saved.get("history", [])
+        if saved.get("torch_rng_state") is not None:
+            torch.set_rng_state(saved["torch_rng_state"])
+        print(json.dumps({
+            "event": "resuming_training",
+            "epoch": start_epoch,
+            "step": resume_step,
+            "global_step": global_step,
+        }), flush=True)
+    if resume_step >= steps_per_epoch:
+        start_epoch += 1
+        resume_step = 0
+    for epoch in range(start_epoch, EPOCHS + 1):
         model.train()
-        loss_sum = 0.0
-        steps = 0
-        target_tokens = 0
+        if epoch == start_epoch and resume_step:
+            saved = torch.load(recovery_checkpoint, map_location="cpu", weights_only=False)
+            loss_sum = float(saved["loss_sum"])
+            steps = int(saved["steps"])
+            target_tokens = int(saved["target_tokens"])
+        else:
+            loss_sum = 0.0
+            steps = 0
+            target_tokens = 0
         for step, (x, y) in enumerate(train_loader, start=1):
+            if epoch == start_epoch and step <= resume_step:
+                continue
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad(set_to_none=True)
             logits = model(x)
@@ -344,20 +471,15 @@ def main():
                     "target_tokens_seen": target_tokens,
                     "corpus_records": train_audit["record_count"]
                 }), flush=True)
-            if global_step % 2000 == 0:
-                torch.save({
-                    "state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "config": {
-                        "architecture": "CELMTinyGPT", "vocab_size": vocab_size,
-                        "sequence_length": SEQ_LEN, "width": 128, "layers": 2,
-                        "heads": 4, "pad_token_id": pad_id, "eos_token_id": eos_id,
-                        "tokenizer_version": "celm-byte-bpe-0.3",
-                        "tokenizer_sha256": EXPECTED_TOKENIZER_SHA256,
-                    },
-                    "epoch": epoch, "global_step": global_step,
-                }, OUT / f"celm-checkpoint-step-{global_step}.pt")
-                print(f"Saved recovery checkpoint at global step {global_step:,}", flush=True)
+            if global_step % 200 == 0:
+                save_recovery_checkpoint(
+                    recovery_checkpoint, model, optimizer,
+                    epoch=epoch, step=step, global_step=global_step,
+                    loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
+                    history=history, config=config,
+                )
+                if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+                    persist_remote_checkpoint(client, recovery_checkpoint)
 
         epoch_report = {
             "epoch": epoch,
@@ -370,6 +492,14 @@ def main():
             },
         }
         history.append(epoch_report)
+        save_recovery_checkpoint(
+            recovery_checkpoint, model, optimizer,
+            epoch=epoch, step=steps_per_epoch, global_step=global_step,
+            loss_sum=loss_sum, steps=steps, target_tokens=target_tokens,
+            history=history, config=config,
+        )
+        if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+            persist_remote_checkpoint(client, recovery_checkpoint)
         torch.save({
             "state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -428,6 +558,8 @@ def main():
         "supabase_data_modified": False,
         "checkpoint": checkpoint.name,
     }
+    report["status"] = "completed"
+    report["recovery_checkpoint"] = recovery_checkpoint.name
     (OUT / "training-report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

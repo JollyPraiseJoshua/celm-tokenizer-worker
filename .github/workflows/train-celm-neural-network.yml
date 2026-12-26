@@ -1,11 +1,17 @@
 name: CELM first combined-corpus neural-network training
 
 on:
-  # Run when training code or its dependencies change; manual reruns remain available.
   push:
     paths:
       - "experiments/train_celm_neural_network.py"
       - "requirements-lm.txt"
+      - "tests/**"
+      - ".github/workflows/train-celm-neural-network.yml"
+  pull_request:
+    paths:
+      - "experiments/train_celm_neural_network.py"
+      - "requirements-lm.txt"
+      - "tests/**"
       - ".github/workflows/train-celm-neural-network.yml"
   workflow_dispatch:
 
@@ -14,11 +20,91 @@ permissions:
   contents: read
 
 concurrency:
-  group: celm-first-neural-network-training
-  cancel-in-progress: true
+  group: celm-first-neural-network-training-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/main' && 'main' || github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out training code
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch
+        run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install CELM dependencies
+        run: python -m pip install -r requirements-lm.txt
+      - name: Compile training code and tests
+        run: python -m py_compile experiments/train_celm_neural_network.py tests/test_celm_recovery_checkpoint.py
+      - name: Test atomic checkpoint save and restore
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+  storage-check:
+    # Verify the real private Storage API without starting or modifying model training.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out training code
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Supabase client
+        run: python -m pip install -r requirements-lm.txt
+      - name: Verify private checkpoint bucket and upload/download
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_CHECKPOINT_BUCKET: celm-training-checkpoints
+          TEST_OBJECT_PATH: healthchecks/github-actions-${{ github.run_id }}.txt
+        run: |
+          python - <<'PY'
+          import os
+          from supabase import create_client
+
+          url = os.environ.get("SUPABASE_URL", "").strip()
+          key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+          if not url or not key:
+              raise SystemExit("Required GitHub Actions secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are missing.")
+          client = create_client(url, key)
+          bucket = os.environ["CELM_CHECKPOINT_BUCKET"]
+          path = os.environ["TEST_OBJECT_PATH"]
+          expected = b"CELM private checkpoint storage health check"
+          try:
+              buckets = client.storage.list_buckets()
+              names = {
+                  item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+                  for item in (buckets or [])
+              }
+              if bucket not in names:
+                  client.storage.create_bucket(bucket, options={"public": False})
+                  print("Created the private CELM checkpoint bucket.")
+              else:
+                  print("Private CELM checkpoint bucket already exists.")
+              client.storage.from_(bucket).upload(
+                  path, expected,
+                  file_options={"upsert": "true", "content-type": "application/octet-stream"},
+              )
+              actual = client.storage.from_(bucket).download(path)
+              if actual != expected:
+                  raise RuntimeError("Storage upload/download verification returned different bytes.")
+              print("Private Storage upload and download verified.")
+          finally:
+              try:
+                  client.storage.from_(bucket).remove([path])
+                  print("Temporary health-check object removed.")
+              except Exception as cleanup_error:
+                  print("WARNING: temporary health-check object cleanup failed:", type(cleanup_error).__name__)
+          PY
+
   train:
+    if: github.ref == 'refs/heads/main'
+    needs: [validate, storage-check]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -57,7 +143,7 @@ jobs:
           t = Tokenizer.from_file(p)
           report = json.load(open("tokenizer-artifact/training-report.json", encoding="utf-8"))
           assert t.get_vocab_size() == 32000, t.get_vocab_size()
-          assert len(t.to_str() and json.loads(t.to_str())["model"]["merges"]) == 31739
+          assert len(json.loads(t.to_str())["model"]["merges"]) == 31739
           assert report["tokenizer_version"] == "celm-byte-bpe-0.3"
           assert report["corpus_integrity"]["record_count"] == 187673
           assert report["corpus_integrity"]["character_count"] == 264259439
@@ -67,6 +153,20 @@ jobs:
               assert t.token_to_id(token) == token_id, (token, t.token_to_id(token))
           print("Tokenizer verified:", t.get_vocab_size(), "vocabulary entries and 31,739 merge rules")
           PY
+
+      - name: Prepare output directory and restore latest recovery checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-output
+          for run_id in $(gh run list --workflow train-celm-neural-network.yml --branch "$GITHUB_REF_NAME" --limit 10 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name celm-training-recovery --dir neural-network-output 2>/dev/null; then
+              if test -s neural-network-output/celm-resume-checkpoint.pt; then
+                echo "Restored a CELM recovery checkpoint from run $run_id"
+                break
+              fi
+            fi
+          done
 
       - name: Train CELM on the complete approved train and validation corpus
         env:
@@ -79,13 +179,27 @@ jobs:
           CELM_SEQUENCE_LENGTH: "128"
           CELM_BATCH_SIZE: "16"
           CELM_EPOCHS: "1"
+          CELM_RESUME: "true"
+          CELM_REMOTE_CHECKPOINTS: "true"
           CELM_NN_OUTPUT_DIR: "neural-network-output"
         run: python experiments/train_celm_neural_network.py
 
       - name: Upload model checkpoint and training report
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: celm-first-neural-network-model
           path: neural-network-output/
           if-no-files-found: error
           retention-days: 90
+
+      - name: Preserve recovery checkpoint even when training fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-training-recovery
+          path: |
+            neural-network-output/celm-resume-checkpoint.pt
+            neural-network-output/training-progress.json
+          if-no-files-found: ignore
+          retention-days: 30
