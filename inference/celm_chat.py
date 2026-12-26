@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.request
@@ -37,23 +36,6 @@ def required(name: str) -> str:
     if not value:
         raise RuntimeError(f"Missing environment variable: {name}")
     return value
-
-
-def parse_model_action(raw: str) -> dict[str, Any]:
-    """Parse only a JSON action explicitly emitted by the neural network."""
-    text = raw.strip()
-    candidates = [text]
-    match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-    if match:
-        candidates.append(match.group(0))
-    for candidate in candidates:
-        try:
-            value = json.loads(candidate)
-        except (json.JSONDecodeError, TypeError):
-            continue
-        if isinstance(value, dict) and isinstance(value.get("action"), str):
-            return value
-    raise ValueError("The neural network did not emit a valid JSON retrieval action.")
 
 
 class RetrievalClient:
@@ -288,22 +270,35 @@ class CELMChat:
 
     @staticmethod
     def parse_queries(raw: str) -> list[dict[str, str]]:
+        """Parse the same textual action targets used by the fine-tuning script."""
         text = raw.strip()
-        if text.upper().startswith("NONE"):
+        if not text:
+            raise ValueError("Query-generation target was empty.")
+        if text.upper() == "NONE":
             return []
-        items = []
+        prefixes = {
+            "INTERNAL:": "search_internal",
+            "WEB:": "search_web",
+            "IMAGE:": "search_images",
+            "VIDEO:": "search_videos",
+            "READ:": "read_webpage",
+        }
+        items: list[dict[str, str]] = []
         for line in text.splitlines():
             line = line.strip().lstrip("-* ").strip()
             if not line:
                 continue
-            if line.upper().startswith("INTERNAL:"):
-                query = line.split(":", 1)[1].strip()
-                if query: items.append({"action": "search_internal", "query": query})
-            elif line.upper().startswith("WEB:"):
-                query = line.split(":", 1)[1].strip()
-                if query: items.append({"action": "search_web", "query": query})
-        if not items and text:
-            raise ValueError("Query target must contain INTERNAL:, WEB:, or NONE.")
+            matched = next((p for p in prefixes if line.upper().startswith(p)), None)
+            if matched is None:
+                raise ValueError(
+                    "Query target lines must start with INTERNAL:, WEB:, IMAGE:, VIDEO:, READ:, or NONE."
+                )
+            value = line.split(":", 1)[1].strip()
+            if len(value) < 2:
+                raise ValueError(f"{matched} requires a non-empty query or URL.")
+            items.append({"action": prefixes[matched], "query": value})
+        if not items:
+            raise ValueError("Query target did not contain an executable action.")
         return items[:3]
 
 
@@ -353,11 +348,14 @@ def answer(question: str, max_actions: int = 6) -> dict:
         for query_action in queries:
             action_log.append({"turn": turn + 1, "neural_network_query_target": query_action})
             try:
-                new_items = retrieval.execute({
+                execution_action = {
                     "action": query_action["action"],
                     "query": query_action["query"],
                     "queries": [query_action["query"]],
-                })
+                }
+                if query_action["action"] == "read_webpage":
+                    execution_action["urls"] = [query_action["query"]]
+                new_items = retrieval.execute(execution_action)
             except Exception as exc:
                 action_log[-1]["execution_error"] = str(exc)
                 continue
