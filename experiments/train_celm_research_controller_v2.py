@@ -3,7 +3,7 @@
 from __future__ import annotations
 import hashlib,json,os,random,time,urllib.error
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode,urlsplit
 from urllib.request import Request,urlopen
 import torch
 from torch.utils.data import Dataset,DataLoader
@@ -21,7 +21,7 @@ def need(k):
  if not v: raise RuntimeError('Missing '+k)
  return v
 EXPECTED_ROWS_PER_DATASET = 50200
-PAGE_SIZE = 250
+PAGE_SIZE = 100
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
 def fetch_page(url, headers, offset, dataset_id):
@@ -55,28 +55,32 @@ def fetch_rows():
  all_rows=[]
  seen_ids=set()
  for ds in DATASETS:
-  offset=0
+  last_id=None
   dataset_rows=0
   while True:
-   params={'select':'id,dataset_id,text_content,review_status,quality_status','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','order':'id.asc','limit':str(PAGE_SIZE),'offset':str(offset)}
+   params={'select':'id,dataset_id,text_content,review_status,quality_status','dataset_id':'eq.'+ds,'review_status':'eq.approved','quality_status':'eq.passed','order':'id.asc','limit':str(PAGE_SIZE)}
+   if last_id is not None:
+    params['id']='gt.'+last_id
    url=base+'/rest/v1/training_examples?'+urlencode(params)
-   headers={'apikey':key,'Authorization':'Bearer '+key,'Accept-Profile':'celm','Accept':'application/json','Prefer':'count=exact'}
-   page, content_range=fetch_page(url,headers,offset,ds)
+   headers={'apikey':key,'Authorization':'Bearer '+key,'Accept-Profile':'celm','Accept':'application/json'}
+   page, content_range=fetch_page(url,headers,dataset_rows,ds)
    if not page:
     break
    for row in page:
     row_id=str(row.get('id') or '')
     if not row_id:
-     raise RuntimeError(f'Dataset {ds} returned a row without an id at offset {offset}')
+     raise RuntimeError(f'Dataset {ds} returned a row without an id after cursor {last_id}')
     if row_id in seen_ids:
      raise RuntimeError(f'Duplicate training row id encountered: {row_id}')
     if row.get('dataset_id') != ds:
      raise RuntimeError(f'Unexpected dataset_id {row.get("dataset_id")} while fetching {ds}')
+    if row.get('review_status') != 'approved' or row.get('quality_status') != 'passed':
+     raise RuntimeError(f'Unexpected unapproved row returned: {row_id}')
     seen_ids.add(row_id)
    all_rows.extend(page)
    dataset_rows += len(page)
-   offset += len(page)
-   print(f'Dataset {ds}: fetched {dataset_rows}/{EXPECTED_ROWS_PER_DATASET}; Content-Range={content_range or "not supplied"}',flush=True)
+   last_id=str(page[-1]['id'])
+   print(f'Dataset {ds}: fetched {dataset_rows}/{EXPECTED_ROWS_PER_DATASET}; last_id={last_id}',flush=True)
    if len(page)<PAGE_SIZE:
     break
   if dataset_rows != EXPECTED_ROWS_PER_DATASET:
@@ -130,6 +134,10 @@ def build_examples(rows,tok,seq):
    if query_value is None and prefix=='READ: ':
     query_value=payload.get('query')
    query=str(query_value or '').strip()
+   if prefix=='READ: ':
+    parsed=urlsplit(query)
+    if parsed.scheme not in ('http','https') or not parsed.netloc:
+     query=''
    if prefix and len(query)>=2:
     mode='query'; target_text=prefix+query
   if mode is None: skipped['no_usable_target']+=1; continue
