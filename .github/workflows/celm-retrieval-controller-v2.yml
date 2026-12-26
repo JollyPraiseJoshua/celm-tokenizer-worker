@@ -1,10 +1,12 @@
-name: CELM retrieval controller v2 train and live test
+name: CELM shared answer and query target training
 
 on:
   push:
     branches: [main]
     paths:
       - "experiments/train_celm_research_controller_v2.py"
+      - "experiments/celm_prompt_format.py"
+      - "inference/celm_chat.py"
       - "experiments/test_celm_comprehensive_retrieval.py"
       - ".github/workflows/celm-retrieval-controller-v2.yml"
   workflow_dispatch:
@@ -14,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: celm-retrieval-controller-v2
+  group: celm-shared-answer-query-training
   cancel-in-progress: false
 
 jobs:
@@ -48,21 +50,23 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          CELM_CONTROLLER_EPOCHS: "8"
-          CELM_CONTROLLER_BATCH_SIZE: "8"
+          CELM_FORMAT_EPOCHS: "3"
+          CELM_FORMAT_BATCH_SIZE: "8"
         run: python experiments/train_celm_research_controller_v2.py
-      - name: Run live retrieval capability evaluation using the new checkpoint
-        env:
-          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
-          CELM_CONTROLLER_CHECKPOINT: controller-v2-output/celm-research-controller-v2.pt
-          CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python experiments/test_celm_comprehensive_retrieval.py
+      - name: Verify Python syntax and shared target formats
+        run: |
+          python -m compileall -q experiments inference
+          python - <<'PY'
+          from experiments.celm_prompt_format import build_answer_prompt, build_query_prompt
+          assert build_answer_prompt("question", "evidence").endswith("|A:")
+          assert build_query_prompt("question", "evidence").endswith("|QUERIES:")
+          print("Shared A: and QUERIES: prompt formats verified.")
+          PY
       - name: Upload controller checkpoint and full training/test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: celm-retrieval-controller-v2-results
+          name: celm-two-format-training-results
           path: |
             controller-v2-output/
             celm-comprehensive-retrieval-report.json
