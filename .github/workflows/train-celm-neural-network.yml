@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: celm-first-neural-network-training
-  cancel-in-progress: true
+  group: celm-first-neural-network-training-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   train:
@@ -68,6 +68,21 @@ jobs:
           print("Tokenizer verified:", t.get_vocab_size(), "vocabulary entries and 31,739 merge rules")
           PY
 
+      - name: Prepare output directory and restore latest recovery checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p neural-network-output
+          # Search recent completed runs on this branch for a saved recovery artifact.
+          for run_id in $(gh run list --workflow train-celm-neural-network.yml --branch "$GITHUB_REF_NAME" --limit 10 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name celm-training-recovery --dir neural-network-output 2>/dev/null; then
+              if test -s neural-network-output/celm-resume-checkpoint.pt; then
+                echo "Restored a CELM recovery checkpoint from run $run_id"
+                break
+              fi
+            fi
+          done
+
       - name: Train CELM on the complete approved train and validation corpus
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -79,13 +94,26 @@ jobs:
           CELM_SEQUENCE_LENGTH: "128"
           CELM_BATCH_SIZE: "16"
           CELM_EPOCHS: "1"
+          CELM_RESUME: "true"
           CELM_NN_OUTPUT_DIR: "neural-network-output"
         run: python experiments/train_celm_neural_network.py
 
       - name: Upload model checkpoint and training report
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: celm-first-neural-network-model
           path: neural-network-output/
           if-no-files-found: error
           retention-days: 90
+
+      - name: Preserve recovery checkpoint even when training fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-training-recovery
+          path: |
+            neural-network-output/celm-resume-checkpoint.pt
+            neural-network-output/training-progress.json
+          if-no-files-found: ignore
+          retention-days: 30
