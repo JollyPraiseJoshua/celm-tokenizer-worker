@@ -1,11 +1,10 @@
 name: Test trained CELM with real questions
-
 on:
   push:
     branches: [main]
     paths:
-      - "experiments/test_trained_celm_questions.py"
       - ".github/workflows/test-celm-neural-network.yml"
+      - "experiments/test_trained_celm_questions.py"
   workflow_dispatch:
 
 permissions:
@@ -19,7 +18,7 @@ concurrency:
 jobs:
   question-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out CELM
         uses: actions/checkout@v4
@@ -39,18 +38,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p tokenizer-artifact
-          gh run download 49576474789 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
 
-      - name: Download the trained neural-network checkpoint
+      - name: Download the current trained neural-network checkpoint
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p neural-network-artifact
-          gh run download 49626657243 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
+          gh run download 51879212103 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir neural-network-artifact
           test -s neural-network-artifact/celm-neural-network.pt
 
-      - name: Ask the neural network ten unseen questions
+      - name: Ask CELM ten unseen questions and probe its research controller
         env:
           CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
           CELM_CHECKPOINT: neural-network-artifact/celm-neural-network.pt
