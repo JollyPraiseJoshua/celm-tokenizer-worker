@@ -263,6 +263,22 @@ def evaluate(model, loader, device):
 CHECKPOINT_BUCKET = os.getenv("CELM_CHECKPOINT_BUCKET", "celm-training-checkpoints")
 CHECKPOINT_OBJECT = os.getenv("CELM_CHECKPOINT_OBJECT", "first-combined-corpus/latest.pt")
 
+def ensure_checkpoint_bucket(client) -> None:
+    """Create a private checkpoint bucket when it does not yet exist."""
+    try:
+        buckets = client.storage.list_buckets()
+        names = {
+            item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+            for item in (buckets or [])
+        }
+        if CHECKPOINT_BUCKET not in names:
+            client.storage.create_bucket(CHECKPOINT_BUCKET, options={"public": False})
+            print(f"Created private Supabase Storage bucket: {CHECKPOINT_BUCKET}", flush=True)
+        else:
+            print(f"Using existing private checkpoint bucket: {CHECKPOINT_BUCKET}", flush=True)
+    except Exception as exc:
+        raise RuntimeError(f"Could not verify/create private checkpoint bucket: {exc}") from exc
+
 def restore_remote_checkpoint(client, local_path: Path) -> None:
     """Restore the latest durable checkpoint from private Supabase Storage."""
     try:
@@ -351,6 +367,8 @@ def main():
         raise RuntimeError("Tokenizer PAD/EOS special tokens are missing or invalid.")
 
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
+    if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
+        ensure_checkpoint_bucket(client)
     train_rows = fetch_view(client, TRAIN_VIEW)
     additional_train_rows = fetch_view(client, ADDITIONAL_TRAIN_VIEW)
     all_training_rows = train_rows + additional_train_rows
