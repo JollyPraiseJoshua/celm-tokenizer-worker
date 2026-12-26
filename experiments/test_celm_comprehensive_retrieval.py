@@ -122,7 +122,7 @@ class Controller:
             f"{x.get('kind','unknown')} {x.get('title','')}: {str(x.get('content',''))[:100]}"
             for x in evidence[-3:]
         ) or "none"
-        prompt = f"Q:{question[:180]}\nE:{ev[:220]}\nNEXT:"
+        prompt = f"CELM|Q:{question[:220]}|E:{ev[:420]}|JSON:"
         ids = self.tokenizer.encode(prompt).ids
         if len(ids) >= self.limit:
             ids = ids[-(self.limit - 1):]
