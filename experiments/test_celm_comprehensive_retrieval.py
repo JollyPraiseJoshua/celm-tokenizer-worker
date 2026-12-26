@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end diagnostic of the trained CELM research controller and live retrieval gateway.
 
-Uses the exact v0.2 tokenizer paired with the controller checkpoint.
+Uses the exact v0.3 tokenizer paired with the full-corpus base checkpoint.
 No training, dataset mutation, or held-out evaluation records are used.
 """
 from __future__ import annotations
@@ -93,8 +93,12 @@ class Controller:
         self.tokenizer = Tokenizer.from_file(str(TOKENIZER))
         ckpt = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
         cfg = ckpt["config"]
-        if cfg.get("tokenizer_version") != "celm-byte-bpe-0.2":
+        if cfg.get("tokenizer_version") != "celm-byte-bpe-0.3":
             raise RuntimeError(f"Unexpected checkpoint tokenizer version: {cfg.get('tokenizer_version')}")
+        import hashlib
+        tokenizer_sha256 = hashlib.sha256(TOKENIZER.read_bytes()).hexdigest()
+        if cfg.get("tokenizer_sha256") != tokenizer_sha256 or tokenizer_sha256 != "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09":
+            raise RuntimeError("Controller checkpoint/tokenizer SHA-256 mismatch.")
         if self.tokenizer.get_vocab_size() != int(cfg["vocab_size"]):
             raise RuntimeError("Checkpoint vocabulary size does not match the downloaded tokenizer.")
         if self.tokenizer.token_to_id("<|pad|>") != int(cfg["pad_token_id"]):
@@ -292,7 +296,7 @@ def main():
         "database_writes_performed": False,
         "held_out_evaluation_records_used": 0,
         "limitations": [
-            "The v1 checkpoint was trained on 176 synthetic labelled examples; v2 training uses only explicitly parsed approved retrieval-control decision records.",
+            "The v2 checkpoint is fine-tuned from the approved v0.3 full-corpus checkpoint using parsed approved retrieval-control decision records.",
             "The test records actual controller outputs and real gateway execution; successful workflow completion is not a model pass.",
             "The gateway supports internal text search, web text search and webpage reading, but not image search or image download.",
             "This is a diagnostic test, not proof of factual correctness or production readiness."
