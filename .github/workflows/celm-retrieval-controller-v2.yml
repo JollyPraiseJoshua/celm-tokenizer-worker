@@ -46,7 +46,7 @@ jobs:
           mkdir -p tokenizer-artifact
           gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
           test -s tokenizer-artifact/celm-tokenizer.json
-      - name: Train isolated controller from approved retrieval-control records
+      - name: Fine-tune the shared CELM network on answer and query-generation targets
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -62,7 +62,7 @@ jobs:
           assert build_query_prompt("question", "evidence").endswith("|QUERIES:")
           print("Shared A: and QUERIES: prompt formats verified.")
           PY
-      - name: Upload controller checkpoint and full training/test reports
+      - name: Upload two-format CELM checkpoint and training report
         if: always()
         uses: actions/upload-artifact@v4
         with:
