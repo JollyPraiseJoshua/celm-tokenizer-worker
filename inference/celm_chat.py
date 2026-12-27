@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import torch
 from tokenizers import Tokenizer
 from train_celm_neural_network import CELMTinyGPT
-from celm_prompt_format import build_answer_prompt, build_query_prompt
+from celm_prompt_format import build_bounded_prompt
 
 EXPECTED_TOKENIZER_VERSION = "celm-byte-bpe-0.3"
 EXPECTED_TOKENIZER_SHA256 = "580e2a8b97841922c546978ce81b73e3a02ac35ee7b543234371f6daf5438e09"
@@ -255,7 +255,7 @@ class CELMChat:
             for item in evidence[-3:]
         ]
         evidence_text = " || ".join(compact) if compact else "none"
-        prompt = build_query_prompt(question, evidence_text)
+        prompt = build_bounded_prompt("query", question, evidence_text, self.tokenizer, self.max_context)
         return self.generate(prompt, max_new_tokens=64).strip()
 
     def generate_answer(self, question: str, evidence: list[dict[str, Any]]) -> str:
@@ -263,7 +263,7 @@ class CELMChat:
             f"[{item.get('id','')}] {item.get('title','')} {item.get('url','')} {item.get('content','')[:900]}"
             for item in evidence[-6:]
         ) or "No external evidence was retrieved."
-        prompt = build_answer_prompt(question, evidence_text)
+        prompt = build_bounded_prompt("answer", question, evidence_text, self.tokenizer, self.max_context)
         return self.generate(prompt, max_new_tokens=120).strip()
 
     @staticmethod
