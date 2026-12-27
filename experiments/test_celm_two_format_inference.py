@@ -8,12 +8,15 @@ from __future__ import annotations
 import json
 import os
 import sys
+
+import torch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from inference.celm_chat import CELMChat, answer
+from experiments.celm_prompt_format import build_answer_prompt, build_query_prompt
 
 OUT = Path("celm-two-format-inference-report.json")
 
@@ -73,7 +76,7 @@ def trace_generation(model, prompt: str, steps: int = 12) -> dict:
 
 
 def tokenizer_roundtrip(model) -> dict:
-    samples = [":", ":", "CELM|Q: test|E: evidence|A:",
+    samples = [":", "CELM|Q: test|E: evidence|A:",
                "INTERNAL: language model training", "WEB: latest Python release", "NONE"]
     output = []
     for sample in samples:
