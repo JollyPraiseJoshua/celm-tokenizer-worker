@@ -5,8 +5,7 @@ Required environment:
   CELM_CHECKPOINT=path/to/celm-neural-network.pt
   CELM_TOKENIZER=path/to/celm-tokenizer.json
   CELM_RETRIEVAL_URL=https://<project>.supabase.co/functions/v1/celm-retrieval
-  SUPABASE_ANON_KEY=<publishable-or-legacy-anon-key>
-  CELM_USER_ACCESS_TOKEN=<signed-in user's access token>
+  SUPABASE_SERVICE_ROLE_KEY=<server-side secret key; never expose in client code>
 """
 from __future__ import annotations
 
@@ -42,8 +41,7 @@ class RetrievalClient:
     """Executes requests; contains no evidence-sufficiency policy."""
     def __init__(self):
         self.url = required("CELM_RETRIEVAL_URL")
-        self.api_key = required("SUPABASE_ANON_KEY")
-        self.access_token = required("CELM_USER_ACCESS_TOKEN")
+        self.api_key = required("SUPABASE_SERVICE_ROLE_KEY")
 
     def call(self, payload: dict) -> dict:
         body = json.dumps(payload).encode("utf-8")
@@ -52,7 +50,7 @@ class RetrievalClient:
             headers={
                 "Content-Type": "application/json",
                 "apikey": self.api_key,
-                "Authorization": f"Bearer {self.access_token}",
+                "Authorization": f"Bearer {self.api_key}",
             },
         )
         try:
