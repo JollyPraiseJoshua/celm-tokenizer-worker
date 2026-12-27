@@ -24,6 +24,52 @@ EXPECTED_ROWS_PER_DATASET = 50200
 PAGE_SIZE = 100
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
+def pack_supervised_example(prompt, target_text, tok, seq, eos, pad):
+ """Pack causal-LM labels so each target token is predicted by the prior input token."""
+ prompt_ids = tok.encode(prompt).ids
+ target_ids = tok.encode(target_text).ids + [eos]
+ if not target_ids or len(target_ids) >= seq:
+  return None
+ prompt_ids = prompt_ids[-(seq - len(target_ids)):]
+ input_ids = prompt_ids + target_ids
+ # Position i predicts input_ids[i + 1]. The first target therefore
+ # belongs at the final prompt position, not at its own input position.
+ labels = [IGNORE] * (len(prompt_ids) - 1) + target_ids
+ padding = seq - len(input_ids)
+ input_ids += [pad] * padding
+ labels += [IGNORE] * (padding + 1)
+ if len(input_ids) != seq or len(labels) != seq:
+  raise RuntimeError("Packed example has an invalid sequence length.")
+ first_target_position = len(prompt_ids) - 1
+ if labels[first_target_position] != target_ids[0]:
+  raise RuntimeError("First target token is not aligned with the final prompt token.")
+ if labels[:first_target_position] != [IGNORE] * first_target_position:
+  raise RuntimeError("Prompt tokens must not contribute to supervised loss.")
+ if labels[first_target_position:first_target_position + len(target_ids)] != target_ids:
+  raise RuntimeError("Target tokens are not aligned with next-token prediction.")
+ return input_ids, labels
+
+
+def verify_target_alignment(tok, seq):
+ """Fail before training if causal next-token supervision is misaligned."""
+ sample_prompt = "CELM|Q: test question|E: test evidence|A:"
+ sample_target = "A meaningful answer"
+ packed = pack_supervised_example(sample_prompt, sample_target, tok, seq,
+                                  tok.token_to_id("<|eos|>"), tok.token_to_id("<|pad|>"))
+ if packed is None:
+  raise RuntimeError("Alignment self-test sample unexpectedly exceeded context.")
+ ids, labels = packed
+ prompt_len = len(tok.encode(sample_prompt).ids)
+ expected = tok.encode(sample_target).ids + [tok.token_to_id("<|eos|>")]
+ start = prompt_len - 1
+ if labels[start:start + len(expected)] != expected:
+  raise RuntimeError("Causal target alignment self-test failed.")
+ if labels[:start] != [IGNORE] * start:
+  raise RuntimeError("Alignment self-test found prompt-token loss.")
+ if labels[-1] != IGNORE:
+  raise RuntimeError("Alignment self-test must ignore the final input position.")
+ print("Causal next-token target alignment self-test passed.", flush=True)
+
 def fetch_page(url, headers, offset, dataset_id):
  last_error = None
  for attempt in range(7):
@@ -103,10 +149,12 @@ def build_examples(rows,tok,seq):
    if answer:
     mode='answer'; target_text=answer
     # Teach the query task to stop when supplied evidence already supports an answer.
-    qprompt=build_query_prompt(question,evidence); qids=tok.encode(qprompt).ids; qtarget=tok.encode('NONE').ids+[eos]
-    if len(qtarget)<seq:
-     qids=qids[-(seq-len(qtarget)):]; qrow=qids+qtarget; qlabels=[IGNORE]*len(qids)+qtarget; qpad=seq-len(qrow)
-     examples.append((qrow+[pad]*qpad,qlabels+[IGNORE]*qpad)); counts['query']+=1
+    qprompt=build_query_prompt(question,evidence)
+    packed_none=pack_supervised_example(qprompt,'NONE',tok,seq,eos,pad)
+    if packed_none is not None:
+     examples.append(packed_none); counts['query']+=1
+    else:
+     skipped['overlength']+=1
   else:
    ev=state.get('evidence') or []
    evidence=' '.join(str(x.get('content','')) for x in ev if isinstance(x,dict))
@@ -144,10 +192,9 @@ def build_examples(rows,tok,seq):
   sig=hashlib.sha256((mode+'|'+question+'|'+target_text).encode()).hexdigest()
   if sig in seen: continue
   seen.add(sig); prompt=build_answer_prompt(question,evidence) if mode=='answer' else build_query_prompt(question,evidence)
-  p=tok.encode(prompt).ids; t=tok.encode(target_text).ids+[eos]
-  if not t or len(t)>=seq: skipped['overlength']+=1; continue
-  p=p[-(seq-len(t)):]; ids=p+t; labels=[IGNORE]*len(p)+t; n=seq-len(ids)
-  ids += [pad]*n; labels += [IGNORE]*n; examples.append((ids,labels)); counts[mode]+=1
+  packed=pack_supervised_example(prompt,target_text,tok,seq,eos,pad)
+  if packed is None: skipped['overlength']+=1; continue
+  examples.append(packed); counts[mode]+=1
  if not counts['answer'] or not counts['query']: raise RuntimeError('Both formats require real targets: '+str(counts)+' '+str(skipped))
  return examples,counts,skipped
 class Rows(Dataset):
@@ -165,6 +212,7 @@ def main():
  if not BASE.is_file() or not TOKEN.is_file(): raise RuntimeError('Base full-corpus checkpoint or tokenizer missing')
  if hashlib.sha256(TOKEN.read_bytes()).hexdigest()!=TOKEN_SHA: raise RuntimeError('Tokenizer SHA mismatch')
  tok=Tokenizer.from_file(str(TOKEN)); ckpt=torch.load(BASE,map_location='cpu',weights_only=True); cfg=ckpt['config']
+ verify_target_alignment(tok,int(cfg['sequence_length']))
  if cfg.get('tokenizer_version')!=TOKEN_VERSION or cfg.get('tokenizer_sha256')!=TOKEN_SHA: raise RuntimeError('Base checkpoint/tokenizer mismatch')
  if tok.get_vocab_size()!=int(cfg['vocab_size']) or tok.token_to_id('<|pad|>')!=int(cfg['pad_token_id']) or tok.token_to_id('<|eos|>')!=int(cfg['eos_token_id']): raise RuntimeError('Tokenizer vocabulary/special token mismatch')
  rows=fetch_rows()
