@@ -59,19 +59,14 @@ jobs:
           from pathlib import Path
 
           p = Path("model-artifact/celm-two-format-output/training-report.json")
-          raw = p.read_text(encoding="utf-8").lstrip()
-          decoder = json.JSONDecoder()
-          report, end = decoder.raw_decode(raw)
+          raw = p.read_text(encoding="utf-8")
 
-          # Some artifact exports contain more than one JSON value. Validate
-          # the first training-report object and ensure any trailing values
-          # are valid JSON rather than failing json.load() with "Extra data".
-          trailing = raw[end:].strip()
-          trailing_values = 0
-          while trailing:
-              value, consumed = decoder.raw_decode(trailing)
-              trailing = trailing[consumed:].strip()
-              trailing_values += 1
+          # The archived Run #28 report ends with the two literal characters
+          # backslash+n (\\n), not an actual newline. Strip only that known
+          # serialization suffix; reject every other trailing byte.
+          if raw.endswith("\\\\n"):
+              raw = raw[:-2]
+          report = json.loads(raw)
 
           assert isinstance(report, dict), "Training report must be a JSON object"
           assert report["status"] == "completed"
@@ -80,8 +75,8 @@ jobs:
           assert report["format_counts"]["answer"] > 0
           assert report["format_counts"]["query"] > 0
           print(
-              "Run #28 report and both target formats verified "
-              f"(valid trailing JSON values: {trailing_values})."
+              "Run #28 report and both target formats verified; "
+              "the known literal \\n suffix was removed."
           )
           PY
 
