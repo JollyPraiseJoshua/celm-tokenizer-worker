@@ -32,6 +32,62 @@ LIVE_CASES = [
     },
 ]
 
+def trace_generation(model, prompt: str, steps: int = 12) -> dict:
+    """Expose token IDs and top candidates so text decoding can be separated from model choice."""
+    ids = model.tokenizer.encode(prompt).ids
+    generated = list(ids)
+    trace = []
+    with torch.no_grad():
+        for step in range(steps):
+            x = torch.tensor([generated[-model.max_context:]], dtype=torch.long)
+            logits = model.model(x)[0, -1]
+            values, indices = torch.topk(logits, k=min(8, logits.numel()))
+            candidates = []
+            for value, token_id in zip(values.tolist(), indices.tolist()):
+                candidates.append({
+                    "token_id": int(token_id),
+                    "token_piece": model.tokenizer.id_to_token(int(token_id)),
+                    "decoded_piece": model.tokenizer.decode([int(token_id)]),
+                    "logit": float(value),
+                })
+            chosen = int(indices[0].item())
+            trace.append({"step": step + 1, "chosen_token_id": chosen,
+                          "chosen_piece": model.tokenizer.id_to_token(chosen),
+                          "chosen_decoded": model.tokenizer.decode([chosen]),
+                          "top_candidates": candidates})
+            if chosen == model.eos_id:
+                break
+            generated.append(chosen)
+    continuation = generated[len(ids):]
+    return {
+        "prompt_token_count": len(ids),
+        "prompt_last_tokens": [
+            {"id": int(i), "piece": model.tokenizer.id_to_token(int(i)),
+             "decoded": model.tokenizer.decode([int(i)])}
+            for i in ids[-12:]
+        ],
+        "generated_token_ids": continuation,
+        "decoded_output": model.tokenizer.decode(continuation),
+        "steps": trace,
+    }
+
+
+def tokenizer_roundtrip(model) -> dict:
+    samples = [":", ":", "CELM|Q: test|E: evidence|A:",
+               "INTERNAL: language model training", "WEB: latest Python release", "NONE"]
+    output = []
+    for sample in samples:
+        encoded = model.tokenizer.encode(sample)
+        output.append({
+            "text": sample,
+            "token_ids": encoded.ids,
+            "token_pieces": encoded.tokens,
+            "decoded": model.tokenizer.decode(encoded.ids),
+            "roundtrip_matches": model.tokenizer.decode(encoded.ids) == sample,
+        })
+    return {"samples": output}
+
+
 def main() -> None:
     model = CELMChat()
     evidence = [{
@@ -48,6 +104,18 @@ def main() -> None:
         "What is photosynthesis, and what happens to the light energy?",
         evidence,
     )
+    answer_prompt = build_answer_prompt(
+        "What is photosynthesis, and what happens to the light energy?",
+        "Photosynthesis converts light energy into chemical energy stored in sugars."
+    )
+    query_prompt = build_query_prompt(
+        "Find relevant records in the internal corpus about language-model training.", ""
+    )
+    token_diagnostics = {
+        "tokenizer_roundtrip": tokenizer_roundtrip(model),
+        "answer_first_steps": trace_generation(model, answer_prompt, steps=12),
+        "query_first_steps": trace_generation(model, query_prompt, steps=12),
+    }
     answer_terms = ["photosynthesis", "light", "chemical"]
     answer_quality_signals = {
         term: term in generated_answer.lower() for term in answer_terms
@@ -126,6 +194,7 @@ def main() -> None:
         "status": "completed",
         "checkpoint": os.getenv("CELM_CHECKPOINT"),
         "tokenizer": os.getenv("CELM_TOKENIZER"),
+        "token_generation_diagnostics": token_diagnostics,
         "answer_generation": {
             "question": "What is photosynthesis, and what happens to the light energy?",
             "supplied_evidence": evidence,
