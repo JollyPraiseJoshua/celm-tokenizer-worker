@@ -44,8 +44,7 @@ jobs:
           CELM_CHECKPOINT: celm-checkpoint/celm-two-format-output/celm-two-format-finetuned.pt
           CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
           CELM_RETRIEVAL_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/celm-retrieval
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          CELM_USER_ACCESS_TOKEN: ${{ secrets.CELM_TEST_USER_ACCESS_TOKEN }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python experiments/test_celm_two_format_inference.py
       - name: Upload evaluation report
         if: always()
