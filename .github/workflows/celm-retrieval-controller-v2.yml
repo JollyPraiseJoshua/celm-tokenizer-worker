@@ -22,7 +22,9 @@ concurrency:
 jobs:
   train-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Full-corpus CPU fine-tuning needs more than one hour; the previous run
+    # reached epoch 1 and was terminated by the 60-minute job timeout.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,5 +72,5 @@ jobs:
           path: |
             celm-two-format-output/
             celm-comprehensive-retrieval-report.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 90
