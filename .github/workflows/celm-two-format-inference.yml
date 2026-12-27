@@ -64,7 +64,7 @@ jobs:
           # The archived Run #28 report ends with the two literal characters
           # backslash+n (\\n), not an actual newline. Strip only that known
           # serialization suffix; reject every other trailing byte.
-          if raw.endswith("\\\\n"):
+          if raw.endswith("\\n"):
               raw = raw[:-2]
           report = json.loads(raw)
 
