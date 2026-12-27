@@ -1,10 +1,6 @@
 name: CELM two-format inference evaluation
 on:
-  push:
-    branches: [main]
-    paths:
-      - "experiments/test_celm_two_format_inference.py"
-      - ".github/workflows/celm-two-format-inference-test.yml"
+  # Secondary legacy evaluation is manual-only to avoid duplicate test runs.
   workflow_dispatch:
 permissions:
   actions: read
