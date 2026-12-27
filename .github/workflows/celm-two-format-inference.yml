@@ -35,12 +35,12 @@ jobs:
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install tokenizers==0.21.0 numpy==1.26.4
 
-      - name: Download exact Run #28 fine-tuned checkpoint
+      - name: Download the latest completed CELM two-format checkpoint (run 52106704776)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p model-artifact
-          gh run download 52085801642 --repo "$GITHUB_REPOSITORY" --name celm-two-format-training-results --dir model-artifact
+          gh run download 52106704776 --repo "$GITHUB_REPOSITORY" --name celm-two-format-training-results --dir model-artifact
           test -s model-artifact/celm-two-format-output/celm-two-format-finetuned.pt
           test -s model-artifact/celm-two-format-output/training-report.json
 
@@ -62,7 +62,7 @@ jobs:
           p = Path("model-artifact/celm-two-format-output/training-report.json")
           raw = p.read_text(encoding="utf-8")
 
-          # The archived Run #28 report ends with the two literal characters
+          # The archived Latest completed training report ends with the two literal characters
           # backslash+n (\\n), not an actual newline. Strip only that known
           # serialization suffix; reject every other trailing byte.
           if raw.endswith("\\n"):
@@ -76,7 +76,7 @@ jobs:
           assert report["format_counts"]["answer"] > 0
           assert report["format_counts"]["query"] > 0
           print(
-              "Run #28 report and both target formats verified; "
+              "Latest completed training report and both target formats verified; "
               "the known literal \\n suffix was removed."
           )
           PY
