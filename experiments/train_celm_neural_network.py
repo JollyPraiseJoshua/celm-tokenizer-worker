@@ -18,6 +18,8 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from tokenizers import Tokenizer
+from torch.utils.data import ConcatDataset
+from celm_training_targets import build_task_training_sequences
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.getenv("CELM_NN_OUTPUT_DIR", str(ROOT / "neural-network-output")))
@@ -200,6 +202,28 @@ class WindowDataset(Dataset):
             y[:valid] = chunk[1:]
         return torch.from_numpy(x), torch.from_numpy(y)
 
+
+
+class TaskSequenceDataset(Dataset):
+    """One supervised prompt/target sequence per item, with EOS supervised."""
+    def __init__(self, sequences: list[list[int]], seq_len: int, eos_id: int, pad_id: int):
+        self.sequences = sequences
+        self.seq_len = seq_len
+        self.eos_id = eos_id
+        self.pad_id = pad_id
+
+    def __len__(self):
+        return len(self.sequences)
+
+    def __getitem__(self, index):
+        ids = self.sequences[index][:self.seq_len] + [self.eos_id]
+        x = torch.full((self.seq_len,), self.pad_id, dtype=torch.long)
+        y = torch.full((self.seq_len,), IGNORE_ID, dtype=torch.long)
+        valid = min(self.seq_len, len(ids) - 1)
+        if valid:
+            x[:valid] = torch.tensor(ids[:valid], dtype=torch.long)
+            y[:valid] = torch.tensor(ids[1:valid + 1], dtype=torch.long)
+        return x, y
 
 class CELMTinyGPT(nn.Module):
     def __init__(self, vocab_size: int, seq_len: int, pad_id: int, width: int = 128, layers: int = 2, heads: int = 4):
@@ -465,8 +489,16 @@ def main():
     random.shuffle(train_texts)
     token_cache = OUT / "celm-training-tokens.bin"
     train_data = WindowDataset(train_texts, tokenizer, SEQ_LEN, eos_id, pad_id, token_cache)
+    task_sequences, task_audit = build_task_training_sequences(train_texts, tokenizer, SEQ_LEN)
+    if not task_sequences:
+        raise RuntimeError("No prompt-target supervised examples were derived from the approved corpus.")
+    task_data = TaskSequenceDataset(task_sequences, SEQ_LEN, eos_id, pad_id)
+    combined_data = ConcatDataset([train_data, task_data])
+    print(json.dumps({"event": "task_target_dataset_ready", **task_audit,
+        "raw_language_windows": len(train_data), "supervised_task_examples": len(task_data),
+        "combined_training_examples": len(combined_data)}, ensure_ascii=False), flush=True)
     train_loader = DataLoader(
-        train_data, batch_size=BATCH_SIZE, shuffle=False, num_workers=0,
+        combined_data, batch_size=BATCH_SIZE, shuffle=True, num_workers=0,
         pin_memory=False
     )
 
@@ -629,6 +661,9 @@ def main():
         "training_corpus": train_audit,
         "training_split_composition": original_split_counts,
         "training_windows": len(train_data),
+        "supervised_task_targets": task_audit,
+        "supervised_task_windows": len(task_data),
+        "combined_training_windows": len(combined_data),
         "training_token_count_including_eos": train_data.token_count,
         "checkpoint_interval_steps": 200,
         "epoch_history": history,
