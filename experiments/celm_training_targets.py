@@ -49,7 +49,7 @@ def build_task_training_sequences(texts: list[str], tokenizer, seq_len: int) -> 
         if not isinstance(target,str) or not target.strip(): return
         prompt=build_bounded_prompt(kind,question,evidence,tokenizer,max(1,seq_len-1))
         pids=tokenizer.encode(prompt).ids; tids=tokenizer.encode(target.strip()).ids
-        room=seq_len+1-len(pids)
+        room=seq_len-len(pids)
         if room>0 and tids:
             sequences.append(pids+tids[:room]); counts[kind]+=1
     for text in texts:
