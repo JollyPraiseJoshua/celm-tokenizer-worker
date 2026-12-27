@@ -1,13 +1,8 @@
 name: CELM shared answer and query target training
 
 on:
-  # Retraining is deliberately isolated from evaluation and inference work.
-  # A push to the training script can start a targeted retrain; all other
-  # retraining must be explicitly requested with workflow_dispatch.
-  push:
-    branches: [main]
-    paths:
-      - "experiments/train_celm_research_controller_v2.py"
+  # Training is never triggered by code pushes. Evaluate CELM first, make a
+  # targeted correction, then deliberately start this workflow manually.
   workflow_dispatch:
 
 permissions:
