@@ -31,7 +31,7 @@ jobs:
           python -m pip install tokenizers==0.21.0
       - name: Download base model config and tokenizer
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: \${{ github.token }}
         run: |
           mkdir -p model-artifact tokenizer-artifact
           gh run download 51879212103 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir model-artifact
