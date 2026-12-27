@@ -124,12 +124,7 @@ def main() -> None:
         term: term in generated_answer.lower() for term in answer_terms
     }
 
-    query_probes = []
-    for label, question, probe_evidence in [
-        ("internal", "Find relevant records in the internal corpus about language-model training.", []),
-        ("internet", "Find the latest official Python release on the internet.", []),
-        ("read_page", "Search for and read the official Python release announcement.", []),
-    ]:
+    # Each controller skill is probed independently so one malformed target cannot\n    # prevent the remaining capabilities from being observed.\n    query_probes = []\n    for label, question, probe_evidence in [\n        ("internal", "Find relevant records in the internal corpus about language-model training.", []),\n        ("internet", "Find the latest official Python release on the internet.", []),\n        ("read_page", "Read this official page: https://www.python.org/downloads/ and extract the release information.", []),\n        ("no_retrieval", "Using only the supplied evidence, explain photosynthesis.", evidence),\n        ("evidence_followup", "The search result is insufficient. Find the official announcement page and read it.", [{"kind":"web_search_result","id":"WEB1","title":"Python releases","url":"https://www.python.org/downloads/","content":"Official Python downloads page"}]),\n        ("image_search", "Find an illustrative image about photosynthesis.", []),\n        ("video_search", "Find an educational video explaining photosynthesis.", []),\n    ]:
         raw = model.decide_queries(question, probe_evidence)
         try:
             parsed = model.parse_queries(raw)
@@ -192,8 +187,7 @@ def main() -> None:
         if action.get("neural_network_query_target", {}).get("action") == "read_webpage"
     ]
 
-    report = {
-        "test_name": "CELM two-format answer and live retrieval evaluation",
+    # Explicitly exercise a second answer task: a step-by-step explanation, not\n    # merely a one-line factual answer.\n    explanation_question = "Explain photosynthesis step by step, including the role of light energy."\n    explanation_answer = model.generate_answer(explanation_question, evidence)\n\n    report = {\n        "test_name": "CELM two-format answer and live retrieval evaluation",
         "status": "completed",
         "checkpoint": os.getenv("CELM_CHECKPOINT"),
         "tokenizer": os.getenv("CELM_TOKENIZER"),
@@ -205,10 +199,10 @@ def main() -> None:
             "expected_concept_signals": answer_quality_signals,
             "nonempty": bool(generated_answer.strip()),
         },
-        "query_generation_probes": query_probes,
+        "answer_quality_probes": {\n            "explanation": {"question": explanation_question, "generated_answer": explanation_answer,\n                           "nonempty": bool(explanation_answer.strip()),\n                           "concept_signals": {term: term in explanation_answer.lower() for term in ["light", "chemical", "sugars"]}},\n        },\n        "query_generation_probes": query_probes,
         "live_retrieval_cases": live_results,
         "capability_summary": {
-            "answer_generation": "nonempty_output" if generated_answer.strip() else "failed",
+            "answer_generation": "nonempty_output" if generated_answer.strip() else "failed",\n            "explanation_generation": "nonempty_output" if explanation_answer.strip() else "failed",\n            "question_understanding": "concept_signals_present" if all(answer_quality_signals.values()) else "not_demonstrated",\n            "no_retrieval_decision": next((x["valid_target"] and x["raw_query_generation"].strip().upper() == "NONE" for x in query_probes if x["id"] == "no_retrieval"), False),\n            "image_video_query_targets_tested": all(x["valid_target"] for x in query_probes if x["id"] in ("image_search", "video_search")),
             "valid_query_target_count": sum(x["valid_target"] for x in query_probes),
             "internal_search_actions": len(internal_calls),
             "web_search_actions": len(web_calls),
@@ -231,8 +225,7 @@ def main() -> None:
         ],
     }
     OUT.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps(report["capability_summary"], ensure_ascii=False), flush=True)
-    print(f"REPORT_WRITTEN={OUT}", flush=True)
+    print(json.dumps(report["capability_summary"], ensure_ascii=False), flush=True)\n    print(f"REPORT_WRITTEN={OUT}", flush=True)\n    # Green means the model demonstrated the tested skills, not merely that the\n    # diagnostic script ran. Missing capabilities keep the workflow red.\n    required_checks = {\n        "answer_generation": report["answer_generation"]["nonempty"] and all(answer_quality_signals.values()),\n        "explanation_generation": bool(explanation_answer.strip()),\n        "internal_query": next(x["valid_target"] and any(a["action"] == "search_internal" for a in x["parsed_actions"]) for x in query_probes if x["id"] == "internal"),\n        "internet_query": next(x["valid_target"] and any(a["action"] == "search_web" for a in x["parsed_actions"]) for x in query_probes if x["id"] == "internet"),\n        "read_page_query": next(x["valid_target"] and any(a["action"] == "read_webpage" for a in x["parsed_actions"]) for x in query_probes if x["id"] == "read_page"),\n        "no_retrieval": report["capability_summary"]["no_retrieval_decision"],\n        "internal_live_retrieval": bool(internal_calls),\n        "web_live_retrieval": bool(web_calls),\n        "webpage_read_live": bool(read_calls),\n        "final_answer_after_retrieval": report["capability_summary"]["final_answer_cases"] > 0,\n    }\n    report["required_checks"] = required_checks\n    report["all_required_checks_passed"] = all(required_checks.values())\n    OUT.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")\n    if not all(required_checks.values()):\n        failed = [name for name, passed in required_checks.items() if not passed]\n        raise SystemExit("CELM capability evaluation failed: " + ", ".join(failed))
 
 if __name__ == "__main__":
     main()
