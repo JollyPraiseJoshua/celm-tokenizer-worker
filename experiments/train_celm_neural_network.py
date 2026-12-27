@@ -17,7 +17,6 @@ from pathlib import Path
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
-from supabase import create_client
 from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -441,6 +440,10 @@ def main():
     eos_id = tokenizer.token_to_id("<|eos|>")
     if pad_id is None or eos_id is None or pad_id == eos_id:
         raise RuntimeError("Tokenizer PAD/EOS special tokens are missing or invalid.")
+
+    # Supabase is needed only by the training entry point. Keep the model's
+    # architecture importable by inference without pulling in the training SDK.
+    from supabase import create_client
 
     client = create_client(required("SUPABASE_URL"), required("SUPABASE_SERVICE_ROLE_KEY"))
     if os.getenv("CELM_REMOTE_CHECKPOINTS", "true").lower() == "true":
