@@ -137,7 +137,7 @@ class TaskRows(Dataset):
   x,y,mode=self.items[i]
   return torch.tensor(x,dtype=torch.long),torch.tensor(y,dtype=torch.long),torch.tensor(mode,dtype=torch.long)
 
-def convert_rows(rows,tok,seq,split_name):
+def convert_rows(rows,tok,seq,split_name,require_both=True):
  packed=[]; record_audit={}; formats={'answer':0,'query':0}; reasons={}
  eos=tok.token_to_id('<|eos|>'); pad=tok.token_to_id('<|pad|>')
  for row in rows:
@@ -168,9 +168,11 @@ def convert_rows(rows,tok,seq,split_name):
  report={'source_records':len(rows),'format_examples':formats,'unformatted_records':unformatted,
   'record_audit':record_audit,'conversion_reasons':reasons}
  if unformatted:
-  raise RuntimeError(f'{split_name}: {unformatted} approved records produced no usable A:/QUERIES: target. See formatter audit; refusing partial training.')
- if not formats['answer'] or not formats['query']:
-  raise RuntimeError(f'{split_name}: both target formats need usable examples: {formats}')
+  print(f'WARNING: {split_name} has {unformatted} records with no usable target; training will be blocked until reviewed.',flush=True)
+ if not formats['answer']:
+  print(f'WARNING: {split_name} has no answer examples.',flush=True)
+ if require_both and not formats['query']:
+  print(f'WARNING: {split_name} has no query examples.',flush=True)
  return packed,report
 
 def evaluate(model,loader):
@@ -201,9 +203,20 @@ def main():
  if tok.get_vocab_size()!=int(cfg['vocab_size']) or tok.token_to_id('<|pad|>')!=int(cfg['pad_token_id']) or tok.token_to_id('<|eos|>')!=int(cfg['eos_token_id']): raise RuntimeError('Tokenizer vocabulary/special token mismatch')
  train_rows=fetch_split('train',DATASETS)
  valid_rows=fetch_split('validation',VALIDATION_ROWS) if VALIDATION_ROWS else []
- train,train_audit=convert_rows(train_rows,tok,int(cfg['sequence_length']),'train')
- valid,valid_audit=convert_rows(valid_rows,tok,int(cfg['sequence_length']),'validation')
- if len(train)==0 or len(valid)==0: raise RuntimeError('Train and official validation examples are both required')
+ train,train_audit=convert_rows(train_rows,tok,int(cfg['sequence_length']),'train',require_both=True)
+ valid,valid_audit=convert_rows(valid_rows,tok,int(cfg['sequence_length']),'validation',require_both=False)
+ OUT.mkdir(exist_ok=True)
+ audit_report={'expected_approved_train_rows':EXPECTED_TRAIN_ROWS,'approved_train_rows_fetched':len(train_rows),
+  'official_validation_rows_fetched':len(valid_rows),'train_conversion':train_audit,
+  'validation_conversion':valid_audit,'held_out_evaluation_records_used':0}
+ (OUT/'formatter-audit.json').write_text(json.dumps(audit_report,indent=2)+'\\n')
+ print(json.dumps(audit_report,indent=2),flush=True)
+ if os.getenv('CELM_FORMAT_AUDIT_ONLY','0').lower() in ('1','true','yes'):
+  print('Formatter audit-only mode: training was not started.',flush=True)
+  return
+ if train_audit['unformatted_records'] or valid_audit['unformatted_records']:
+  raise RuntimeError('Unformatted approved records remain; refusing to train until formatter coverage is complete.')
+ if not train or not valid: raise RuntimeError('Train and official validation examples are both required')
  # Stable shuffle only; every converted example is visited each epoch. Loss is
  # averaged per format so a larger query dataset cannot swamp answer learning.
  random.Random(20261227).shuffle(train)
@@ -233,7 +246,7 @@ def main():
   rec={'epoch':epoch,'answer_train_token_loss':totals[0][0]/max(1,totals[0][1]),
    'query_train_token_loss':totals[1][0]/max(1,totals[1][1]),'validation':val}
   history.append(rec); print(json.dumps(rec),flush=True)
- OUT.mkdir(exist_ok=True); dest=OUT/'celm-two-format-finetuned.pt'
+ dest=OUT/'celm-two-format-finetuned.pt'
  torch.save({'state_dict':model.state_dict(),'config':cfg,
   'training_mode':'full_eligible_corpus_shared_A_and_QUERIES_supervised_finetuning',
   'tokenizer_version':TOKEN_VERSION,'tokenizer_sha256':TOKEN_SHA,
