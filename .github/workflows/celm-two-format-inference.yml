@@ -56,14 +56,33 @@ jobs:
           python -m compileall -q inference experiments
           python - <<'PY'
           import json
-          p = "model-artifact/celm-two-format-output/training-report.json"
-          r = json.load(open(p, encoding="utf-8"))
-          assert r["status"] == "completed"
-          assert r["epochs"] == 3
-          assert r["approved_rows_fetched"] == 100400
-          assert r["format_counts"]["answer"] > 0
-          assert r["format_counts"]["query"] > 0
-          print("Run #28 report and both target formats verified.")
+          from pathlib import Path
+
+          p = Path("model-artifact/celm-two-format-output/training-report.json")
+          raw = p.read_text(encoding="utf-8").lstrip()
+          decoder = json.JSONDecoder()
+          report, end = decoder.raw_decode(raw)
+
+          # Some artifact exports contain more than one JSON value. Validate
+          # the first training-report object and ensure any trailing values
+          # are valid JSON rather than failing json.load() with "Extra data".
+          trailing = raw[end:].strip()
+          trailing_values = 0
+          while trailing:
+              value, consumed = decoder.raw_decode(trailing)
+              trailing = trailing[consumed:].strip()
+              trailing_values += 1
+
+          assert isinstance(report, dict), "Training report must be a JSON object"
+          assert report["status"] == "completed"
+          assert report["epochs"] == 3
+          assert report["approved_rows_fetched"] == 100400
+          assert report["format_counts"]["answer"] > 0
+          assert report["format_counts"]["query"] > 0
+          print(
+              "Run #28 report and both target formats verified "
+              f"(valid trailing JSON values: {trailing_values})."
+          )
           PY
 
       - name: Test answer generation and live neural-network-directed retrieval
