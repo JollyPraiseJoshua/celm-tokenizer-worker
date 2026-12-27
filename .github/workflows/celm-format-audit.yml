@@ -1,0 +1,56 @@
+name: CELM full-corpus formatter audit
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/celm_training_formatter.py"
+      - "experiments/train_celm_research_controller_v2.py"
+      - ".github/workflows/celm-format-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-full-corpus-formatter-audit
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install tokenizers==0.21.0
+      - name: Download base model config and tokenizer
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p model-artifact tokenizer-artifact
+          gh run download 51879212103 --repo "$GITHUB_REPOSITORY" --name celm-first-neural-network-model --dir model-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s model-artifact/celm-neural-network.pt
+          test -s tokenizer-artifact/celm-tokenizer.json
+      - name: Compile and audit every eligible training and validation record
+        env:
+          SUPABASE_URL: \${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: \${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CELM_FORMAT_AUDIT_ONLY: "1"
+        run: |
+          python -m compileall -q experiments inference
+          python experiments/train_celm_research_controller_v2.py
+      - name: Upload formatter audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-full-corpus-formatter-audit
+          path: celm-two-format-output/
+          if-no-files-found: warn
+          retention-days: 90
