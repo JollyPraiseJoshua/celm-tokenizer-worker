@@ -1,0 +1,84 @@
+name: CELM two-format inference and retrieval evaluation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/test_celm_two_format_inference.py"
+      - "inference/celm_chat.py"
+      - "experiments/celm_prompt_format.py"
+      - ".github/workflows/celm-two-format-inference.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: celm-two-format-inference-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pinned inference dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install tokenizers==0.21.0
+
+      - name: Download exact Run #28 fine-tuned checkpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p model-artifact
+          gh run download 52085801642 --repo "$GITHUB_REPOSITORY" --name celm-two-format-training-results --dir model-artifact
+          test -s model-artifact/celm-two-format-output/celm-two-format-finetuned.pt
+          test -s model-artifact/celm-two-format-output/training-report.json
+
+      - name: Download exact approved v0.3 tokenizer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tokenizer-artifact
+          gh run download 51797432376 --repo "$GITHUB_REPOSITORY" --name celm-tokenizer-artifacts --dir tokenizer-artifact
+          test -s tokenizer-artifact/celm-tokenizer.json
+
+      - name: Verify inference source and checkpoint pairing
+        run: |
+          python -m compileall -q inference experiments
+          python - <<'PY'
+          import json
+          p = "model-artifact/celm-two-format-output/training-report.json"
+          r = json.load(open(p, encoding="utf-8"))
+          assert r["status"] == "completed"
+          assert r["epochs"] == 3
+          assert r["approved_rows_fetched"] == 100400
+          assert r["format_counts"]["answer"] > 0
+          assert r["format_counts"]["query"] > 0
+          print("Run #28 report and both target formats verified.")
+          PY
+
+      - name: Test answer generation and live neural-network-directed retrieval
+        env:
+          CELM_CHECKPOINT: model-artifact/celm-two-format-output/celm-two-format-finetuned.pt
+          CELM_TOKENIZER: tokenizer-artifact/celm-tokenizer.json
+          CELM_RETRIEVAL_URL: https://xyuqahhcfcqnpvvxppkf.supabase.co/functions/v1/celm-retrieval
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python experiments/test_celm_two_format_inference.py
+
+      - name: Upload inference and retrieval evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: celm-two-format-inference-evaluation
+          path: celm-two-format-inference-report.json
+          if-no-files-found: warn
+          retention-days: 90
