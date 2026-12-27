@@ -142,7 +142,7 @@ def format_row(row: dict, tokenizer, seq: int) -> tuple[list[dict], str]:
             tasks.append({
                 "mode": "query",
                 "prompt": build_query_prompt(question, "Topic: " + topic),
-                "target": "INTERNAL: " + topic + "\nWEB: " + topic,
+                "target": "INTERNAL: " + topic,
             })
             return tasks, "retrieval_control_prose"
 
